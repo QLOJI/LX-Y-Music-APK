@@ -28,6 +28,7 @@ jobs:
         shell: bash
         run: |
           cd android
+          chmod +x gradlew
           if [ -n "$KEYSTORE_STORE_FILE" ] && [ -n "$KEYSTORE_STORE_FILE_BASE64" ]; then
             echo "$KEYSTORE_STORE_FILE_BASE64" | base64 --decode > "app/$KEYSTORE_STORE_FILE"
             ./gradlew assembleRelease \
