@@ -90,7 +90,7 @@ const collectCloudCacheFiles = async(dir: string, files: CloudCacheFile[] = []):
 // 这是「资源缓存管理」里设定的上限真正生效的兜底——单纯清理云盘 WebDAV 子目录
 // 无法让 getAppCacheSize 显示的总数收敛到上限内。
 // limitBytes <= 0 表示不限制，返回实际释放的字节数。
-export const enforceCacheLimit = !CacheModule
+export const enforceCacheLimit = !CacheModule || typeof CacheModule.enforceCacheLimit != 'function'
   ? async(_limitBytes: number): Promise<number> => Promise.resolve(0)
   : (CacheModule.enforceCacheLimit as (limitBytes: number) => Promise<number>)
 

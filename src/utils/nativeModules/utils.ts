@@ -192,7 +192,7 @@ export const getDeviceName = async(): Promise<string> => {
  */
 export const getVersionInfo = async(): Promise<string> => {
   try {
-    if (isIOS && typeof UtilsModule.getVersionInfo == 'function') {
+    if (typeof UtilsModule.getVersionInfo == 'function') {
       const version = await (UtilsModule.getVersionInfo() as Promise<string>)
       return version || ''
     }
