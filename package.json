@@ -5,21 +5,25 @@
   "private": true,
   "scripts": {
     "dev": "react-native run-ios",
+    "dev:android": "react-native run-android --active-arch-only",
     "ios": "react-native run-ios",
     "start": "react-native start",
     "sc": "react-native start --reset-cache",
-    "postinstall": "node dependencies-patch.js",
+    "postinstall": "node dependencies-patch.js && node dependencies-patch-android.js",
     "lint:sound-effect-dsp": "node scripts/suite-checks.js",
     "lint": "eslint . --ext .js,.jsx,.ts,.tsx",
     "lint:fix": "eslint . --ext .js,.jsx,.ts,.tsx --fix",
     "rd": "react-devtools",
     "build-test": "react-native bundle --platform ios --dev true --entry-file index.js --bundle-output ios/main.jsbundle --assets-dest ios",
+    "bundle-android": "react-native bundle --platform android --dev true --entry-file index.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res",
+    "pack:android": "cd android && gradlew.bat assembleRelease",
+    "pack": "npm run pack:android",
     "clear:full": "git clean -fdx",
     "build:theme": "node src/theme/themes/createThemes.js",
     "publish": "node publish"
   },
   "engines": {
-    "node": ">= 20",
+    "node": ">= 18",
     "npm": ">= 8.5.2"
   },
   "repository": {
