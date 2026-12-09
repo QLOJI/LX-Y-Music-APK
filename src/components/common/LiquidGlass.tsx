@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react'
-import { processColor, requireNativeComponent, StyleSheet, type ProcessedColorValue, type ViewProps } from 'react-native'
+import { Platform, processColor, requireNativeComponent, StyleSheet, View, type ProcessedColorValue, type ViewProps } from 'react-native'
 
 import { isIOS26_2OrAbove } from '@/utils/tools'
 
@@ -96,7 +96,9 @@ type LiquidGlassProps = ViewProps & {
  */
 type LiquidGlassNativeProps = Omit<LiquidGlassProps, 'tint'> & { tint?: ProcessedColorValue }
 
-const NativeLiquidGlass = requireNativeComponent<LiquidGlassNativeProps>('LiquidGlassView')
+const NativeLiquidGlass = Platform.OS === 'ios'
+  ? requireNativeComponent<LiquidGlassNativeProps>('LiquidGlassView')
+  : View as any
 
 /**
  * 深色模式磨砂覆层的**最终 alpha 保底**（与 scripts/sim-glass-contrast.js 的
@@ -153,6 +155,22 @@ const LiquidGlass = memo(({ tint, glassOpacity = 0.4, dark = false, liquid = fal
     () => StyleSheet.compose(StyleSheet.absoluteFill, style),
     [style],
   )
+  if (Platform.OS !== 'ios') {
+    const alpha = 0.2 + Math.min(Math.max(effectiveGlassOpacity, 0), 1) * 0.55
+    return (
+      <View
+        pointerEvents="none"
+        style={[
+          glassStyle,
+          {
+            backgroundColor: dark ? `rgba(18, 18, 20, ${alpha})` : `rgba(255, 255, 255, ${alpha})`,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: dark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.45)',
+          },
+        ]}
+      />
+    )
+  }
   return (
     <NativeLiquidGlass
       style={glassStyle}

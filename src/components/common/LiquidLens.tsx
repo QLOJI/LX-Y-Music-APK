@@ -1,5 +1,5 @@
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ComponentRef } from 'react'
-import { processColor, requireNativeComponent, type ProcessedColorValue, type ViewProps } from 'react-native'
+import { Platform, processColor, requireNativeComponent, View, type ProcessedColorValue, type ViewProps } from 'react-native'
 
 type LiquidLensProps = ViewProps & {
   /**
@@ -59,7 +59,9 @@ type LiquidLensProps = ViewProps & {
  */
 type LiquidLensNativeProps = Omit<LiquidLensProps, 'tint'> & { tint?: ProcessedColorValue }
 
-const NativeLiquidLens = requireNativeComponent<LiquidLensNativeProps>('LiquidGlassLens')
+const NativeLiquidLens = Platform.OS === 'ios'
+  ? requireNativeComponent<LiquidLensNativeProps>('LiquidGlassLens')
+  : View as any
 
 /** 命令式句柄：跟手/抬落/结束跟手，全部经 ref 直写原生，不触发 React 渲染 */
 export interface LiquidLensHandle {
@@ -188,6 +190,24 @@ const LiquidLens = memo(forwardRef<LiquidLensHandle, LiquidLensProps>(({
     () => (tint != null ? processColor(tint) ?? undefined : undefined),
     [tint],
   )
+  if (Platform.OS !== 'ios') {
+    const width = pillWidth ?? 56
+    return (
+      <View pointerEvents="none" style={style}>
+        <View
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: x - width / 2,
+            width,
+            borderRadius: width / 2,
+            backgroundColor: pillColor ?? 'rgba(255, 255, 255, 0.30)',
+          }}
+        />
+      </View>
+    )
+  }
   return (
     <NativeLiquidLens
       ref={nativeRef}
