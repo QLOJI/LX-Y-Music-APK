@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useHorizontalMode } from '@/utils/hooks'
 import PageContent from '@/components/PageContent'
-import { setComponentId, setNavActiveId } from '@/core/common'
+import { setComponentId, setNavActiveId, removeComponentId } from '@/core/common'
 import { COMPONENT_IDS } from '@/config/constant'
 import Vertical from './Vertical'
 import Horizontal from './Horizontal'
@@ -67,6 +67,10 @@ export default ({ componentId }: Props) => {
     return () => {
       global.app_event.off('triggerSearch', handleGlobalSearch)
       appStateSubscription.remove()
+      // 卸载即从组件账本移除自己：否则 Home 在 JS 存活期间被 RNN 重建/重挂一次，
+      // 账本里就会残留一条旧的 home id。设置页等入口按 `name==='home'` 取 id 时
+      // 会命中这条已销毁的 id → Navigation.push 静默失败 → 「设置按钮点了没反应」。
+      removeComponentId(componentId)
     }
   }, [componentId])
 
