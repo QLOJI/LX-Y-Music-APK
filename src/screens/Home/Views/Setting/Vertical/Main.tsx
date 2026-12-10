@@ -16,7 +16,8 @@ import { useListBottomClearance, useListBottomClearanceFloor, resolveListBottomC
 import Text from '@/components/common/Text'
 import PageHeader from '@/components/common/PageHeader'
 import { Icon } from '@/components/common/Icon'
-import LandscapeCentered from '@/components/LandscapeCentered'
+// 设置页不再用 LandscapeCentered 写死限宽（maxWidth=760）；超宽屏改为全宽（100%），
+// 与歌单页/推荐页的左右宽度一致，避免不同分辨率下写死 px 造成的左右错位。
 
 export default memo(() => {
   const theme = useTheme()
@@ -77,11 +78,10 @@ export default memo(() => {
     paddingTop: Platform.OS === 'ios' ? 0 : statusBarHeight,
   }), [listClearance, statusBarHeight])
 
-  // 分类列表与本页大标题无关，它的水平内边距单独挂在列表容器上：
-  // 与设置详情页（SettingDetail/index.tsx）保持一致，用 xl(32)。
-  // 用内联常量而非 createStyle，是为了保持 32 这个原始值不被 scaleSizeW 再放大一次
-  // （createStyle 会把 padding/margin 过一遍 scaleSizeW），避免列表行位置发生变化。
-  const listStyle = useMemo(() => ({ paddingHorizontal: designSpacing.xl }), [])
+  // 分类列表的水平内边距与页头大标题、以及歌单页的左右基准统一为 lg(24)：
+  // 此前是 xl(32)，比标题「设置」右缩 8pt，切到歌单/推荐页时整列会横向错位。
+  // 用内联常量而非 createStyle，是为了保持原始值不被 scaleSizeW 再放大一次。
+  const listStyle = useMemo(() => ({ paddingHorizontal: designSpacing.lg }), [])
 
   // 分类入口统一走「推荐页排行榜按钮」那套视觉语言：圆角 + 1px 边框 + 半透明主题色底。
   // 底色与边框随「按钮透明度」淡出；文字色与右侧 chevron 图标不动。
@@ -97,21 +97,20 @@ export default memo(() => {
 
   return (
     <View style={styles.container}>
-      <LandscapeCentered maxWidth={760}>
-        <ScrollView
-          style={styles.content}
-          contentContainerStyle={contentContainer}
-          keyboardShouldPersistTaps="always"
-          showsVerticalScrollIndicator={false}
-          onLayout={(e) => {
-            const viewport = e.nativeEvent.layout.height
-            setScrollMetrics(s => (s.viewport === viewport ? s : { ...s, viewport }))
-          }}
-          onContentSizeChange={(_w, h) => {
-            const rows = h - listClearance
-            setScrollMetrics(s => (s.rows === rows ? s : { ...s, rows }))
-          }}
-        >
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={contentContainer}
+        keyboardShouldPersistTaps="always"
+        showsVerticalScrollIndicator={false}
+        onLayout={(e) => {
+          const viewport = e.nativeEvent.layout.height
+          setScrollMetrics(s => (s.viewport === viewport ? s : { ...s, viewport }))
+        }}
+        onContentSizeChange={(_w, h) => {
+          const rows = h - listClearance
+          setScrollMetrics(s => (s.rows === rows ? s : { ...s, rows }))
+        }}
+      >
           <PageHeader title={t('nav_setting')} />
           <View style={listStyle}>
             {SETTING_SCREENS.map((id) => (
@@ -132,8 +131,7 @@ export default memo(() => {
               </TouchableOpacity>
             ))}
           </View>
-        </ScrollView>
-      </LandscapeCentered>
+      </ScrollView>
     </View>
   )
 })
