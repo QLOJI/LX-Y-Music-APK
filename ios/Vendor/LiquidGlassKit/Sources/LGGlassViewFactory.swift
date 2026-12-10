@@ -141,7 +141,13 @@ enum LGGlassMaterial {
     }
 
     private static func tintAlpha(for userValue: CGFloat) -> CGFloat {
-        min(max(userValue, 0), 1) * maxTintAlpha
+        let v = min(max(userValue, 0), 1)
+        // 【修复「不透明度=100 仍有点透」】用户把滑杆拉到 100 时，覆层拉满到 1：
+        // tintOverlay 是 effectView.contentView 的子视图（在模糊材质之上），alpha=1 的纯色
+        // 覆层会把它整片盖住 ⇒ tab 栏/迷你播放器完全不透明，背后不再透出。
+        // 其余区间仍按 maxTintAlpha 线性映射，默认浓度的既有观感不变（只有最后一档变为实心）。
+        if v >= 0.999 { return 1 }
+        return v * maxTintAlpha
     }
 
     /// useNativeGlass：iOS 26.2+ 的「专属磨砂」质感（2026-09-30 用户定案）——液态开关
