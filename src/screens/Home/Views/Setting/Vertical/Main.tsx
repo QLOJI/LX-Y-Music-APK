@@ -1,11 +1,12 @@
 import { memo, useCallback, useMemo, useState } from 'react'
-import { ScrollView, TouchableOpacity, View } from 'react-native'
+import { ScrollView, TouchableOpacity, View, Platform } from 'react-native'
 import { createStyle } from '@/utils/tools'
 import { applyOpacity } from '@/utils/colorOpacity'
 import { useButtonRadius } from '@/utils/buttonRadius'
 import { designRadius, designSpacing } from '@/theme/DesignTokens'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
+import { useStatusbarHeight } from '@/store/common/hook'
 import { useI18n } from '@/lang'
 import commonState from '@/store/common/state'
 import { COMPONENT_IDS } from '@/config/constant'
@@ -20,6 +21,7 @@ import LandscapeCentered from '@/components/LandscapeCentered'
 export default memo(() => {
   const theme = useTheme()
   const t = useI18n()
+  const statusBarHeight = useStatusbarHeight()
   // 列表末尾的避让：上限（展开态顶边 + 缝）/ 下限（收起态顶边 + 缝），再按实测内容高收口
   // （第 77 轮第 1 条，见 resolveListBottomClearance 的说明）
   const clearanceMax = useListBottomClearance()
@@ -69,7 +71,11 @@ export default memo(() => {
     //「设置距离小了点」→ 在实测顶边之外再给一道缝，比第 73 轮的 168 多 12pt）。
     // 代价见 useListBottomClearance 的注释：收起态下末尾会多出 tab 栏那一层空白。
     paddingBottom: listClearance,
-  }), [listClearance])
+    // 安卓没有 iOS 的自动安全区顶部 inset：推荐页显式补了 paddingTop=statusBarHeight，
+    // 设置页若只靠 PageHeader 的 max(sm, statusBarHeight-md) 就会顶到最上面、比推荐页高。
+    // 这里在安卓端补上同一段，标题才与推荐页同一条水平线。iOS 保持原自动 inset 行为。
+    paddingTop: Platform.OS === 'ios' ? 0 : statusBarHeight,
+  }), [listClearance, statusBarHeight])
 
   // 分类列表与本页大标题无关，它的水平内边距单独挂在列表容器上：
   // 与设置详情页（SettingDetail/index.tsx）保持一致，用 xl(32)。
