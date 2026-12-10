@@ -34,7 +34,19 @@ export default memo(() => {
   const buttonRadius = useButtonRadius()
 
   const handlePress = useCallback((id: SettingScreenIds) => {
-    const homeComponentId = commonState.componentIds.find(({ name }) => name === COMPONENT_IDS.home)?.id
+    // 取「最近一次注册」的 home id（账本按挂载先后 push，后注册的更可能是活着的）。
+    // 旧写法 `.find` 取到的是**最旧**的 home 条目：Home 在 JS 存活期间被重建过一次后，
+    // 账本里会残留已销毁的旧 home id，push 到它上面会被静默丢弃 →
+    // 「设置里的按钮点了没反应」。（Home 卸载清理见 screens/Home/index.tsx。）
+    const ids = commonState.componentIds
+    let homeComponentId: string | undefined
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const item = ids[i]
+      if (item && item.name === COMPONENT_IDS.home) {
+        homeComponentId = item.id
+        break
+      }
+    }
     if (homeComponentId) navigations.pushSettingDetailScreen(homeComponentId, id)
   }, [])
 
