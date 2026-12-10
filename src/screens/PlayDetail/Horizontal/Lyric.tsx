@@ -300,6 +300,21 @@ export default () => {
   const [listHeight, setListHeight] = useState(0)
   // 【第 190 轮】歌词文本框实测宽度：换行边界按它算（容器已去掉左右 20pt 内边距）。
   const [listWidth, setListWidth] = useState(0)
+  // 首屏定位门控（与竖屏 Lyric 同款）：列表在「首跳定位落地」之前先隐藏。
+  // 横屏此前没有这道门控 → 首帧停在 offset 0（第一行居中）直接可见，随后 onContentSizeChange
+  // 才瞬跳到当前行，用户看到的就是「歌词从第一行跳跃」。现在先隐藏、定位落地后再显形。
+  const [initialPositioned, setInitialPositioned] = useState(false)
+  const initialPositionedRef = useRef(false)
+  const markInitialPositioned = useCallback(() => {
+    if (initialPositionedRef.current) return
+    initialPositionedRef.current = true
+    setInitialPositioned(true)
+  }, [])
+  const resetInitialPositioned = useCallback(() => {
+    if (!initialPositionedRef.current) return
+    initialPositionedRef.current = false
+    setInitialPositioned(false)
+  }, [])
   // 回正定时器：进入/切歌后布局（spaceComponent / 行高）尚未完成时，防抖在测量完成后重新精确居中一次。
   const recentreTimerRef = useRef<NodeJS.Timeout | null>(null)
 
@@ -788,6 +803,8 @@ export default () => {
     // 等新列表内容布局完成后再首跳；期间暂停连续滚动循环，避免它按归零后的行号把旧列表拽回顶部。
     pendingInitialScrollRef.current = true
     isPauseScrollRef.current = true
+    // 首跳落地前先隐藏列表（见 initialPositioned 注释）：切歌/首次进入都不先露第一行。
+    resetInitialPositioned()
     // 切歌 / 歌词内容变化时一并收起手动定位浮层：浮层的行高与歌词行都是按下那一刻的快照，
     // 换歌后这份快照已经属于上一首，留着会看到虚线停在新歌的列表上（浮层本身不会自动消失）。
     dragStartOffsetRef.current = null
@@ -809,6 +826,8 @@ export default () => {
     if (!lyricLines.length) {
       pendingInitialScrollRef.current = false
       isPauseScrollRef.current = false
+      // 没有歌词就没有「开头」可闪，直接放行（避免整页永久隐藏）。
+      markInitialPositioned()
       return
     }
 
@@ -825,6 +844,8 @@ export default () => {
       pendingInitialScrollRef.current = false
       isPauseScrollRef.current = false
       handleScrollToActiveRef.current(Math.max(0, latestLineRef.current), true)
+      // 定位落地后再显形（见 initialPositioned 注释）。
+      markInitialPositioned()
     }, 800)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lyricLines])
@@ -979,9 +1000,11 @@ export default () => {
     // 进入/切歌：立即无动画定位到【引擎当前高亮行】，让歌词与封面同步出现，
     // 避免“从顶部慢慢滚到中间”造成的加载慢观感（对齐竖屏实现）。
     handleScrollToActiveRef.current(Math.max(0, latestLineRef.current), true)
+    // 首跳已落地：放行首帧显形（见 initialPositioned 注释）。
+    markInitialPositioned()
     // 布局（spaceComponent / 行高）可能尚未完成，150ms 后再次精确回正确保高亮行居中。
     scheduleRecentreRef.current()
-  }, [])
+  }, [markInitialPositioned])
 
   // 【第 55 轮第 1 条】单击歌词**不再**跳转播放（用户报「点一下歌词就跳走」，是误触来源）。
   // 改为双击跳转：两次点击落在**同一行**、间隔 < LYRIC_DOUBLE_TAP_MS 才算一次双击。
@@ -1064,7 +1087,8 @@ export default () => {
         data={lyricLines}
         renderItem={renderItem}
         keyExtractor={getkey}
-        style={{ flex: 1 }}
+        // 首跳定位落地前隐藏（opacity 0），避免先露第一行再跳到当前行（见 initialPositioned 注释）。
+        style={[{ flex: 1 }, { opacity: initialPositioned ? 1 : 0 }]}
         ref={flatListRef}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={listPadding}
