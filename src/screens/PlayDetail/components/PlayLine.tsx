@@ -14,7 +14,7 @@ import { Icon } from '@/components/common/Icon'
 import { useTheme } from '@/store/theme/hook'
 import { createStyle } from '@/utils/tools'
 import { formatPlayTime2 } from '@/utils'
-import { scaleSizeW } from '@/utils/pixelRatio'
+import { scaleSizeW, scaleSizeH } from '@/utils/pixelRatio'
 import { OVERLAY_FADE_MS } from '@/screens/PlayDetail/lyricAnimation'
 import { useButtonRadius } from '@/utils/buttonRadius'
 
@@ -199,6 +199,9 @@ export default forwardRef<PlayLineType, PlayLineProps>(({ onPlayLine, topPercent
   }
   // 时间文本右对齐虚线的右端：虚线右端距容器右缘 = 缩放后的行间距 + 播放按钮宽度
   const labelRight = buttonWidth > 0 ? buttonWidth + scaleSizeW(ROW_GAP) : scaleSizeW(LABEL_RIGHT_FALLBACK)
+  // 虚线小色块的最终高度：DASH_HEIGHT 经 createStyle 缩放后，在低密度/取整场景下可能变成 0，
+  // 导致整条虚线不可见。这里保底 1dp，任何设备都至少能看见虚线（用户报的「滑动时虚线不见了」）。
+  const dashH = Math.max(1, scaleSizeH(DASH_HEIGHT))
 
   return (
     // 浮层铺满整个歌词容器，但 pointerEvents=box-none：
@@ -207,11 +210,11 @@ export default forwardRef<PlayLineType, PlayLineProps>(({ onPlayLine, topPercent
     //     「按钮超出父视图边界」而失效（REF 的父视图只有 2pt 高，按钮其实大半在界外）。
     <Animated.View style={[styles.playLine, { opacity: opsAnim }]} pointerEvents="box-none">
       <View style={[styles.lineContent, { top: `${(topPercent * 100).toFixed(2)}%` }]} pointerEvents="box-none">
-        <View style={styles.line} onLayout={handleLineLayout} pointerEvents="none">
+        <View style={[styles.line, { height: dashH }]} onLayout={handleLineLayout} pointerEvents="none">
           {
             dashCount > 0
               ? Array.from({ length: dashCount }, (_, index) => (
-                <View key={index} style={{ ...styles.dash, backgroundColor: getDashColor(index) }} />
+                <View key={index} style={{ ...styles.dash, height: dashH, backgroundColor: getDashColor(index) }} />
               ))
               : null
           }

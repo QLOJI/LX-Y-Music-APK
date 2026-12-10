@@ -3,6 +3,7 @@ import { Animated, Easing, TouchableWithoutFeedback, View, Platform, requireNati
 import FastImage from '@d11/react-native-fast-image'
 import { usePlayerMusicInfo, useIsPlay, usePlayMusicInfo } from '@/store/player/hook'
 import CoverLongPressMenu, { type CoverLongPressMenuType } from '@/screens/PlayDetail/components/CoverLongPressMenu'
+import AndroidCdDisc from '@/screens/PlayDetail/components/AndroidCdDisc'
 import { useWindowSize } from '@/utils/hooks'
 import { createStyle } from '@/utils/tools'
 import { shadow } from '@/utils/shadow'
@@ -346,23 +347,11 @@ export default memo(({ componentId }: { componentId: string }) => {
     const cdCoverSize = discSize * 1.06
     const innerSize = discSize * 0.4
     const holeRingSize = discSize * 0.22
-    const holeSize = discSize * 0.232
     return {
       disc: {
         backgroundColor: theme['c-primary-light-400'],
         alignItems: 'center' as const,
         justifyContent: 'center' as const,
-      },
-      // 安卓无原生 LXHoleView（中心孔），用一块实心轴心兜底，观感仍是 CD 碟片。
-      // iOS 走原生真挖洞（透出背景），不会渲染这一层。
-      hub: {
-        position: 'absolute' as const,
-        top: (discSize - holeSize) / 2,
-        left: (discSize - holeSize) / 2,
-        width: holeSize,
-        height: holeSize,
-        borderRadius: holeSize / 2,
-        backgroundColor: theme['c-primary-light-400'],
       },
       cover: { width: cdCoverSize, height: cdCoverSize, borderRadius: cdCoverSize / 2 },
       tint: {
@@ -417,25 +406,36 @@ export default memo(({ componentId }: { componentId: string }) => {
         >
           {hasCover ? (
             allowSpin ? (
-              // CD 碟片：外盘/封面/内圈随碟片转；中心孔是「透出页面背景」的视窗，孔环固定。
-              <View style={cdStyle.frame}>
-                <AnimatedHoleView
-                  style={[animatedCoverStyle, cdStyle.disc]}
-                  holeRatio={0.232}
-                >
-                  <AnimatedCover
-                    source={{ uri: coverUrl, headers: defaultHeaders, priority: 'normal', cache: 'immutable' }}
-                    style={cdStyle.cover}
-                    resizeMode={FastImage.resizeMode.cover}
-                    onError={handleCoverError}
-                  />
-                  <View pointerEvents="none" style={cdStyle.tint} />
-                </AnimatedHoleView>
-                <View pointerEvents="none" style={cdStyle.outerBand} />
-                <View pointerEvents="none" style={cdStyle.outerRing} />
-                {Platform.OS !== 'ios' && <View pointerEvents="none" style={cdStyle.hub} />}
-                <View pointerEvents="none" style={cdStyle.holeRing} />
-              </View>
+              Platform.OS === 'ios' ? (
+                // iOS：原生 LXHoleView 挖中心孔（even-odd 遮罩），透出背景。
+                <View style={cdStyle.frame}>
+                  <AnimatedHoleView
+                    style={[animatedCoverStyle, cdStyle.disc]}
+                    holeRatio={0.232}
+                  >
+                    <AnimatedCover
+                      source={{ uri: coverUrl, headers: defaultHeaders, priority: 'normal', cache: 'immutable' }}
+                      style={cdStyle.cover}
+                      resizeMode={FastImage.resizeMode.cover}
+                      onError={handleCoverError}
+                    />
+                    <View pointerEvents="none" style={cdStyle.tint} />
+                  </AnimatedHoleView>
+                  <View pointerEvents="none" style={cdStyle.outerBand} />
+                  <View pointerEvents="none" style={cdStyle.outerRing} />
+                  <View pointerEvents="none" style={cdStyle.holeRing} />
+                </View>
+              ) : (
+                // 安卓：react-native-svg 圆盘（封面裁成圆环、中心真空、内外描边），绕圆环中心自转。
+                <AndroidCdDisc
+                  size={size}
+                  coverUrl={coverUrl}
+                  spin={spin}
+                  plateColor={theme['c-primary-light-400']}
+                  ringColor={theme['c-primary-light-300']}
+                  tintColor={theme['c-primary-light-300-alpha-600']}
+                />
+              )
             ) : (
               <AnimatedCover
                 source={{ uri: coverUrl, headers: defaultHeaders, priority: 'normal', cache: 'immutable' }}

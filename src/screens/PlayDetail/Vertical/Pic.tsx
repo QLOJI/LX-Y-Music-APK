@@ -12,6 +12,7 @@ import { useTheme } from '@/store/theme/hook'
 import { HEADER_HEIGHT } from './components/Header'
 import { createStyle } from '@/utils/tools'
 import CoverLongPressMenu, { type CoverLongPressMenuType } from '@/screens/PlayDetail/components/CoverLongPressMenu'
+import AndroidCdDisc from '@/screens/PlayDetail/components/AndroidCdDisc'
 
 const AnimatedCover = Animated.createAnimatedComponent(FastImage)
 // 【第 230 轮】原生挖洞视图：layoutSubviews 自己装 even-odd 遮罩，中心孔透明。
@@ -458,30 +459,17 @@ export default memo(({ componentId, active = true, coverRegionHeight = 0 }: { co
   // 【第 219 轮】CD 碟片样式：仅「自转开 + 圆形」时生效（方形封面保持原样）。
   // 外盘、封面、中心孔/环都在同一个旋转节点里 —— 碟片与封面共同旋转；孔与环是正圆，
   // 转不转看不出。装饰层 pointerEvents=none，长按仍由外层 Touchable 接收。
-  const cdHoleSize = size * 0.232
   const cdStyle = useMemo(() => {
     // 【第 251 轮】封面按短边切圆并放大 6%：外圆 mask 把超出盘面的部分裁掉，
     // 圆内始终铺满，不再出现「圆与盘面之间有空隙」。
     const coverSize = size * 1.06
     const innerSize = size * 0.4
-    const holeSize = cdHoleSize
     const holeRingSize = size * 0.22
     return {
       disc: {
         backgroundColor: theme['c-primary-light-400'],
         alignItems: 'center' as const,
         justifyContent: 'center' as const,
-      },
-      // 安卓无原生 LXHoleView（中心孔），用一块实心轴心兜底，观感仍是 CD 碟片。
-      // iOS 走原生真挖洞（透出背景），不会渲染这一层。
-      hub: {
-        position: 'absolute' as const,
-        top: (size - holeSize) / 2,
-        left: (size - holeSize) / 2,
-        width: holeSize,
-        height: holeSize,
-        borderRadius: holeSize / 2,
-        backgroundColor: theme['c-primary-light-400'],
       },
       cover: { width: coverSize, height: coverSize, borderRadius: coverSize / 2 },
       tint: {
@@ -523,7 +511,7 @@ export default memo(({ componentId, active = true, coverRegionHeight = 0 }: { co
       },
     }
     // radius 与 isSquare 同源（形状真值）；CD 只在圆形分支用，仍按契约口径带上。
-  }, [size, theme, radius, cdHoleSize])
+  }, [size, theme, radius])
 
   return (
     <View style={styles.container}>
@@ -535,32 +523,42 @@ export default memo(({ componentId, active = true, coverRegionHeight = 0 }: { co
         >
           {coverUrl && !isLoadError ? (
             allowSpin ? (
-              // 【第 220 轮】CD 碟片：外盘/封面/内圈随碟片转；中心孔是「透出页面背景」的视窗，
-              // 不随碟片转，孔环固定 —— 观感就是 CD 压在背景图上。
-              <View style={cdStyle.frame}>
-                <AnimatedHoleView
-                  style={[animatedCoverStyle, cdStyle.disc]}
-                  holeRatio={0.232}
-                >
-                  <AnimatedCover
-                    source={{
-                      uri: coverUrl,
-                      headers: defaultHeaders,
-                      priority: 'normal',
-                      cache: 'immutable',
-                    }}
-                    style={cdStyle.cover}
-                    resizeMode={FastImage.resizeMode.cover}
-                    onError={handleCoverError}
-                  />
-                  <View pointerEvents="none" style={cdStyle.tint} />
-                </AnimatedHoleView>
-                {/* 盘边/外圈放在旋转层之外：它们本来就不随封面转，也不会被外圆 mask 裁掉。 */}
-                <View pointerEvents="none" style={cdStyle.outerBand} />
-                <View pointerEvents="none" style={cdStyle.outerRing} />
-                {Platform.OS !== 'ios' && <View pointerEvents="none" style={cdStyle.hub} />}
-                <View pointerEvents="none" style={cdStyle.holeRing} />
-              </View>
+              Platform.OS === 'ios' ? (
+                // 【第 220 轮】CD 碟片：原生 LXHoleView 挖中心孔，透出背景。
+                <View style={cdStyle.frame}>
+                  <AnimatedHoleView
+                    style={[animatedCoverStyle, cdStyle.disc]}
+                    holeRatio={0.232}
+                  >
+                    <AnimatedCover
+                      source={{
+                        uri: coverUrl,
+                        headers: defaultHeaders,
+                        priority: 'normal',
+                        cache: 'immutable',
+                      }}
+                      style={cdStyle.cover}
+                      resizeMode={FastImage.resizeMode.cover}
+                      onError={handleCoverError}
+                    />
+                    <View pointerEvents="none" style={cdStyle.tint} />
+                  </AnimatedHoleView>
+                  {/* 盘边/外圈放在旋转层之外：它们本来就不随封面转，也不会被外圆 mask 裁掉。 */}
+                  <View pointerEvents="none" style={cdStyle.outerBand} />
+                  <View pointerEvents="none" style={cdStyle.outerRing} />
+                  <View pointerEvents="none" style={cdStyle.holeRing} />
+                </View>
+              ) : (
+                // 安卓：react-native-svg 圆盘（封面裁成圆环、中心真空、内外描边），绕圆环中心自转。
+                <AndroidCdDisc
+                  size={size}
+                  coverUrl={coverUrl}
+                  spin={spin}
+                  plateColor={theme['c-primary-light-400']}
+                  ringColor={theme['c-primary-light-300']}
+                  tintColor={theme['c-primary-light-300-alpha-600']}
+                />
+              )
             ) : (
               <AnimatedCover
                 source={{
