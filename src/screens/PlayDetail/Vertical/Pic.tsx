@@ -472,6 +472,17 @@ export default memo(({ componentId, active = true, coverRegionHeight = 0 }: { co
         alignItems: 'center' as const,
         justifyContent: 'center' as const,
       },
+      // 安卓无原生 LXHoleView（中心孔），用一块实心轴心兜底，观感仍是 CD 碟片。
+      // iOS 走原生真挖洞（透出背景），不会渲染这一层。
+      hub: {
+        position: 'absolute' as const,
+        top: (size - holeSize) / 2,
+        left: (size - holeSize) / 2,
+        width: holeSize,
+        height: holeSize,
+        borderRadius: holeSize / 2,
+        backgroundColor: theme['c-primary-light-400'],
+      },
       cover: { width: coverSize, height: coverSize, borderRadius: coverSize / 2 },
       tint: {
         position: 'absolute' as const,
@@ -547,6 +558,7 @@ export default memo(({ componentId, active = true, coverRegionHeight = 0 }: { co
                 {/* 盘边/外圈放在旋转层之外：它们本来就不随封面转，也不会被外圆 mask 裁掉。 */}
                 <View pointerEvents="none" style={cdStyle.outerBand} />
                 <View pointerEvents="none" style={cdStyle.outerRing} />
+                {Platform.OS !== 'ios' && <View pointerEvents="none" style={cdStyle.hub} />}
                 <View pointerEvents="none" style={cdStyle.holeRing} />
               </View>
             ) : (

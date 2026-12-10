@@ -346,11 +346,23 @@ export default memo(({ componentId }: { componentId: string }) => {
     const cdCoverSize = discSize * 1.06
     const innerSize = discSize * 0.4
     const holeRingSize = discSize * 0.22
+    const holeSize = discSize * 0.232
     return {
       disc: {
         backgroundColor: theme['c-primary-light-400'],
         alignItems: 'center' as const,
         justifyContent: 'center' as const,
+      },
+      // 安卓无原生 LXHoleView（中心孔），用一块实心轴心兜底，观感仍是 CD 碟片。
+      // iOS 走原生真挖洞（透出背景），不会渲染这一层。
+      hub: {
+        position: 'absolute' as const,
+        top: (discSize - holeSize) / 2,
+        left: (discSize - holeSize) / 2,
+        width: holeSize,
+        height: holeSize,
+        borderRadius: holeSize / 2,
+        backgroundColor: theme['c-primary-light-400'],
       },
       cover: { width: cdCoverSize, height: cdCoverSize, borderRadius: cdCoverSize / 2 },
       tint: {
@@ -421,6 +433,7 @@ export default memo(({ componentId }: { componentId: string }) => {
                 </AnimatedHoleView>
                 <View pointerEvents="none" style={cdStyle.outerBand} />
                 <View pointerEvents="none" style={cdStyle.outerRing} />
+                {Platform.OS !== 'ios' && <View pointerEvents="none" style={cdStyle.hub} />}
                 <View pointerEvents="none" style={cdStyle.holeRing} />
               </View>
             ) : (
