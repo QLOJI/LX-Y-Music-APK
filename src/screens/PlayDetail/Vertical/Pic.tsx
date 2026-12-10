@@ -186,9 +186,12 @@ export default memo(({ componentId, active = true, coverRegionHeight = 0 }: { co
   //   2) 旧 sizeCap（VerticalNew 下传的「至少一行小歌词」单向约束）：新口径下它与
   //      coverRegionHeight 是同一个数的两种写法（都由同一份 M − 行高推出），两条并列必然漂移，
   //      合并成一条。
-  const size = useMemo(() => (
-    getCoverSize(winWidth, winHeight, statusBarHeight, coverSize, coverRegionHeight)
-  ), [winWidth, winHeight, statusBarHeight, coverSize, coverRegionHeight])
+  const size = useMemo(() => {
+    const s = getCoverSize(winWidth, winHeight, statusBarHeight, coverSize, coverRegionHeight)
+    // 偶数直径 ⇒ 半径 = size/2 恒为整数，圆形封面/碟片边缘更平滑（消除半像素锯齿）。
+    // ±1pt 的取整不影响居中布局。
+    return s > 0 ? Math.max(2, 2 * Math.round(s / 2)) : 0
+  }, [winWidth, winHeight, statusBarHeight, coverSize, coverRegionHeight])
 
   // ---- 旋转动画：采用与横屏/沉浸一致的 createAnimation/start/stop 模式 ----
   // 原 Animated.loop 在首屏挂载时常不启动（进页面不转、切歌才转），
