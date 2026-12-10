@@ -156,7 +156,12 @@ const LiquidGlass = memo(({ tint, glassOpacity = 0.4, dark = false, liquid = fal
     [style],
   )
   if (Platform.OS !== 'ios') {
-    const alpha = 0.2 + Math.min(Math.max(effectiveGlassOpacity, 0), 1) * 0.55
+    const v = Math.min(Math.max(effectiveGlassOpacity, 0), 1)
+    // 安卓没有原生磨砂/液态玻璃，这里用一层纯色半透明 View 兜底。
+    // 与 iOS 原生修复对齐：用户把「玻璃不透明度」拉到 100 时 alpha 必须是 1（完全不透明），
+    // 否则兜底的 0.75 上限会让 tab 栏/迷你播放器仍然透出背后画面。
+    // 其余区间保持原映射（0.2 + v*0.55），默认观感不变。
+    const alpha = v >= 0.999 ? 1 : 0.2 + v * 0.55
     return (
       <View
         pointerEvents="none"
@@ -164,7 +169,8 @@ const LiquidGlass = memo(({ tint, glassOpacity = 0.4, dark = false, liquid = fal
           glassStyle,
           {
             backgroundColor: dark ? `rgba(18, 18, 20, ${alpha})` : `rgba(255, 255, 255, ${alpha})`,
-            borderWidth: StyleSheet.hairlineWidth,
+            // 完全不透明时不再描边：避免边缘那道半透明 hairline 让「实心」看起来还差一口气。
+            borderWidth: alpha >= 1 ? 0 : StyleSheet.hairlineWidth,
             borderColor: dark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.45)',
           },
         ]}
