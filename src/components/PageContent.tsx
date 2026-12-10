@@ -66,17 +66,21 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
     return () => { anim.stop() }
   }, [shouldFade, bgOpacity])
 
-  // 首帧只挂载背景层，页面内容延后一帧再挂载。
-  // 动态/自定义背景是一整屏图片，需要解码 + 高斯模糊（几十毫秒，绘制必须等它算完）；
-  // 若背景与页面内容在同一个 commit 里挂载，这段时间会被“先渲染整个页面”占满，
-  // 期间屏幕上什么都没有，只能看到转场底色（浅色主题是纯白）——即“进入设置 / 详情页闪一下白色”。
-  // 让背景层先挂载，图片解码与模糊能在内容就绪前就开始，内容随后补上，露白窗口明显缩短。
+  // 首帧是否延后挂载 children：**仅当确实需要「底色淡入到背景」时**（背景图存在、且首帧
+  // 还画不出模糊图，见 shouldFade）才延后一帧，让背景解码/模糊先开始、内容随后补上。
+  // 背景已就绪（缓存命中 / 无背景图，shouldFade=false）时首帧直接挂载 children ——
+  // 否则会白白空一帧正文，正是「点迷你播放器进入播放详情页闪一下空白」的主因
+  // （Home 与详情页共用同一张背景，缓存命中是常态，此时根本不需要延后）。
   // SizeView 不受影响（它在 contentComponent 之外），窗口尺寸仍在首帧完成测量。
-  const [contentReady, setContentReady] = useState(false)
+  const [contentReady, setContentReady] = useState(!shouldFade)
   useEffect(() => {
+    if (!shouldFade) {
+      setContentReady(true)
+      return
+    }
     const raf = requestAnimationFrame(() => { setContentReady(true) })
     return () => { cancelAnimationFrame(raf) }
-  }, [])
+  }, [shouldFade])
 
   const contentComponent = useMemo(() => {
     return (
