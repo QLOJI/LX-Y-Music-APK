@@ -64,7 +64,10 @@ export function getTextSize(size: number) {
   return size
 }
 export function setSpText(size: number) {
-  return getTextSize(size) * global.lx.fontSize
+  // 取整：global.lx.fontSize 默认 0.9，直接相乘会得到半像素值（13.5 / 49.5…），
+  // 让文字与承载它的视图落在分数像素上，圆角/描边出现锯齿。四舍五入到整数 dp，
+  // 亚像素差异肉眼不可辨，但圆角弧线因此平滑。
+  return Math.round(getTextSize(size) * global.lx.fontSize)
 }
 
 /**
@@ -77,7 +80,9 @@ export function scaleSizeH(size: number) {
   // let scaleHeight = size * Math.min(screenPxH / designHeight, 3.1)
   let scaleHeight = size * scale
   size = Math.floor(scaleHeight / pixelRatio)
-  return size * global.lx.fontSize
+  // 取整到整数 dp：否则 * global.lx.fontSize(默认 0.9) 会得到半像素高度，
+  // 承载圆角的视图落在分数像素边界上，圆角弧线发虚/锯齿。
+  return Math.round(size * global.lx.fontSize)
 }
 
 /**
@@ -90,7 +95,8 @@ export function scaleSizeW(size: number) {
   // let scaleWidth = size * Math.min(screenPxW / designWidth, 3.1)
   let scaleWidth = size * scale
   size = Math.floor(scaleWidth / pixelRatio)
-  return size * global.lx.fontSize
+  // 取整到整数 dp（同 scaleSizeH）：避免分数像素宽高让圆角/边框出现锯齿。
+  return Math.round(size * global.lx.fontSize)
 }
 
 export const scaleSizeWR = (size: number) => {

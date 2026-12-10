@@ -37,7 +37,6 @@ import BackgroundTimer from 'react-native-background-timer'
 import { scaleSizeH, scaleSizeW, setSpText } from './pixelRatio'
 import { toOldMusicInfo } from './index'
 import { stringMd5 } from 'react-native-quick-md5'
-import { windowSizeTools } from '@/utils/windowSizeTools'
 import { Navigation } from 'react-native-navigation'
 import { TOAST_SCREEN } from '@/navigation/screenNames'
 
@@ -680,21 +679,14 @@ export interface RowInfo {
 
 export type RowInfoType = 'full' | 'medium' | 'single'
 
-export const getRowInfo = (type: RowInfoType = 'full'): RowInfo => {
-  if (type == 'single') {
-    return {
-      rowNum: undefined,
-      rowWidth: '100%',
-    }
-  }
-
-  const win = windowSizeTools.getSize()
-  let isMultiRow = isHorizontalMode(win.width, win.height)
-  if (type == 'medium' && win.width / win.height < 1.8) isMultiRow = false
-  // console.log('getRowInfo')
+export const getRowInfo = (_type: RowInfoType = 'full'): RowInfo => {
+  // 2026-12 单列策略：右侧内容面板是「窄栏」，横屏再按整窗宽度算出的双列会把歌曲行
+  // 压扁、标题被截断（截图里一列只剩「1 / 2 / 3」）。因此除专辑/歌单等卡片网格
+  // （各自独立实现列数、不走本函数）外，所有歌曲行列表一律单列展示。
+  // 保留 type 参数签名以兼容现有调用方，值不再影响结果。
   return {
-    rowNum: isMultiRow ? 2 : undefined,
-    rowWidth: isMultiRow ? '50%' : '100%',
+    rowNum: undefined,
+    rowWidth: '100%',
   }
 }
 

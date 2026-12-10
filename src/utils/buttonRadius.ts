@@ -44,8 +44,9 @@ export const radiusFor = (pct: number, height = DEFAULT_BUTTON_RADIUS_HEIGHT): n
   // 设置缺失 / 非法值时按 0 处理（等价于默认值），不要让 NaN 传进 style
   if (!Number.isFinite(v) || v <= 0) return 0
   if (v >= 100) return FULL_SEMICIRCLE
-  // height 走与 createStyle 同一个缩放函数，保证在任何屏幕密度下都等于真实半高
-  return (Math.min(v, 100) / 100) * (scaleSizeH(height) / 2)
+  // height 走与 createStyle 同一个缩放函数，保证在任何屏幕密度下都等于真实半高。
+  // 半径取整到整数 dp：半像素半径会让圆角弧线出现锯齿（尤其小圆角图标按钮）。
+  return Math.round((Math.min(v, 100) / 100) * (scaleSizeH(height) / 2))
 }
 
 /**
