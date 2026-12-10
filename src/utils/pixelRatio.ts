@@ -48,6 +48,14 @@ windowSizeTools.onSizeChanged(() => { recalc() })
 recalc()
 
 /**
+ * 对齐到物理像素网格：把值吸附到最近的整数**物理像素**边界（再换算回 dp）。
+ * - 圆角 / 描边 / 细线落在整像素上 → 消除半像素抗锯齿，边缘更平滑；
+ * - 保留亚像素尺寸、不会把细元素（如歌词虚线的 1dp 点）四舍五入成 0 而消失。
+ *   相比之下 Math.round(v) 会把 0.4dp 之类的细尺寸直接归零。
+ */
+const snapToPixel = (value: number) => Math.round(value * pixelRatio) / pixelRatio
+
+/**
  * 设置text
  * @param size  px
  * @returns dp
@@ -64,10 +72,8 @@ export function getTextSize(size: number) {
   return size
 }
 export function setSpText(size: number) {
-  // 取整：global.lx.fontSize 默认 0.9，直接相乘会得到半像素值（13.5 / 49.5…），
-  // 让文字与承载它的视图落在分数像素上，圆角/描边出现锯齿。四舍五入到整数 dp，
-  // 亚像素差异肉眼不可辨，但圆角弧线因此平滑。
-  return Math.round(getTextSize(size) * global.lx.fontSize)
+  // 对齐到物理像素网格：消除半像素锯齿，同时不会把细线压成 0（见 snapToPixel）。
+  return snapToPixel(getTextSize(size) * global.lx.fontSize)
 }
 
 /**
@@ -80,9 +86,8 @@ export function scaleSizeH(size: number) {
   // let scaleHeight = size * Math.min(screenPxH / designHeight, 3.1)
   let scaleHeight = size * scale
   size = Math.floor(scaleHeight / pixelRatio)
-  // 取整到整数 dp：否则 * global.lx.fontSize(默认 0.9) 会得到半像素高度，
-  // 承载圆角的视图落在分数像素边界上，圆角弧线发虚/锯齿。
-  return Math.round(size * global.lx.fontSize)
+  // 对齐到物理像素网格（见 snapToPixel）：圆角平滑，且不把细线归零。
+  return snapToPixel(size * global.lx.fontSize)
 }
 
 /**
@@ -95,8 +100,8 @@ export function scaleSizeW(size: number) {
   // let scaleWidth = size * Math.min(screenPxW / designWidth, 3.1)
   let scaleWidth = size * scale
   size = Math.floor(scaleWidth / pixelRatio)
-  // 取整到整数 dp（同 scaleSizeH）：避免分数像素宽高让圆角/边框出现锯齿。
-  return Math.round(size * global.lx.fontSize)
+  // 对齐到物理像素网格（同 scaleSizeH）：圆角平滑，且不把细线归零。
+  return snapToPixel(size * global.lx.fontSize)
 }
 
 export const scaleSizeWR = (size: number) => {
