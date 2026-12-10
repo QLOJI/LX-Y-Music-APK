@@ -23,7 +23,8 @@ const PlayPrevBtn = () => {
 
   return (
     <TouchableOpacity style={[styles.cotrolBtn, { borderRadius: buttonRadius(40) }]} activeOpacity={0.5} onPress={handlePlayPrev}>
-      <Icon name="prevMusic" color={theme['c-font']} size={BTN_SIZE} />
+      {/* 与下一首保持同色：统一用主色 c-primary-font，避免上一首显得像次要信息。 */}
+      <Icon name="prevMusic" color={theme['c-primary-font']} size={BTN_SIZE} />
     </TouchableOpacity>
   )
 }
@@ -107,8 +108,8 @@ const styles = createStyle({
   },
   playButton: {
     borderRadius: 999,
-    // 播放/暂停与下一首的 40×40 热区留出空隙防误触；播放列表按钮移除后右侧
-    // 空间变宽，间距放宽到 8（图标视觉间距 = 8 + 两侧热区留白 16 = 24pt）
-    marginRight: 8,
+    // 左右对称留白（各 8）：让播放/暂停按钮恰好居中于「上一首 / 下一首」之间。
+    // 旧写法只给了 marginRight，导致它与上一首贴齐、与下一首隔开，视觉上偏右。
+    marginHorizontal: 8,
   },
 })
