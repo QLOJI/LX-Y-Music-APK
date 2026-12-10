@@ -1,5 +1,5 @@
 import { useRef, forwardRef, useImperativeHandle, useMemo, useCallback } from 'react'
-import { ScrollView, TouchableOpacity, View } from 'react-native'
+import { ScrollView, TouchableOpacity, View, Platform } from 'react-native'
 
 // import music from '@/utils/musicSdk'
 import { controlGap, designSpacing } from '@/theme/DesignTokens'
@@ -66,8 +66,11 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
     const t = useI18n()
     const buttonRadius = useButtonRadius()
     // 容器上内边距：styles.container 的 paddingTop（第 17 轮起不再用于任何坐标换算 ——
-    // 浮层锚点只用 measureInWindow 的窗口坐标，见 measureSearchBar）
-    const containerPaddingTop = Math.max(designSpacing.sm, statusBarHeight - designSpacing.md)
+    // 浮层锚点只用 measureInWindow 的窗口坐标，见 measureSearchBar）。
+    // 安卓没有 iOS 的自动安全区顶部 inset：推荐页显式补了 paddingTop=statusBarHeight，
+    // 搜索框这里若只有 max(sm,statusBarHeight-md) 就会顶到最上面、比推荐页高。安卓端补上同一段。
+    const containerPaddingTop = Math.max(designSpacing.sm, statusBarHeight - designSpacing.md) +
+      (Platform.OS === 'ios' ? 0 : statusBarHeight)
 
     // 搜索平台胶囊：底色随「按钮透明度」淡出，文字色不动。只改颜色 alpha，
     // 不能用容器 style.opacity——那会把胶囊文字一起变淡。
