@@ -468,8 +468,7 @@ export default memo(() => {
                 data={completedTasks}
                 contentContainerStyle={{ paddingBottom: bottomInset }}
                 key={isHorizontal ? 'horizontal' : 'vertical'}
-                numColumns={isHorizontal ? 2 : 1}
-                columnWrapperStyle={isHorizontal ? styles.columnWrapper : undefined}
+                numColumns={1}
                 keyExtractor={item => item.id}
                 // 限制渲染窗口减负；removeClippedSubviews 必须关闭：iOS 上新增行（下载刚完成
                 // 的歌曲进场）的离屏视图复用会让整行渲染成空白/白底，直到下一次重渲（点一下）
@@ -492,8 +491,7 @@ export default memo(() => {
                 data={localFiles}
                 contentContainerStyle={{ paddingBottom: bottomInset }}
                 key={isHorizontal ? 'horizontal' : 'vertical'}
-                numColumns={isHorizontal ? 2 : 1}
-                columnWrapperStyle={isHorizontal ? styles.columnWrapper : undefined}
+                numColumns={1}
                 keyExtractor={item => item.id}
                 initialNumToRender={20}
                 windowSize={5}

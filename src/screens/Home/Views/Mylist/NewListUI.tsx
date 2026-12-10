@@ -458,7 +458,16 @@ export default memo(() => {
   }, [])
 
   const handleOpenImportedDetail = useCallback((item: any) => {
-    const homeComponentId = commonState.componentIds.find(({ name }) => name === COMPONENT_IDS.home)?.id
+    // 取最近注册的 home id（见 Setting/Vertical/Main.tsx 同处说明）：避免命中已销毁的旧 home。
+    const ids = commonState.componentIds
+    let homeComponentId: string | undefined
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const entry = ids[i]
+      if (entry && entry.name === COMPONENT_IDS.home) {
+        homeComponentId = entry.id
+        break
+      }
+    }
     if (homeComponentId) navigations.pushSonglistDetailScreen(homeComponentId, item)
   }, [])
 
@@ -640,8 +649,10 @@ export default memo(() => {
 
   useEffect(() => {
     const subscription = Navigation.events().registerComponentDidAppearListener(({ componentId: appearedId }) => {
-      const homeId = commonState.componentIds.find(c => c.name === 'home')?.id
-      if (appearedId === homeId && !isFirstLoadRef.current) {
+      // 用「出现的 id 本身是否注册为 home」判断，而不是拿它去比 .find 的**首个** home id：
+      // 账本可能残留多条 home，首个未必是当前出现的这条。
+      const isHome = commonState.componentIds.some(c => c.name === 'home' && c.id === appearedId)
+      if (isHome && !isFirstLoadRef.current) {
         void refreshListInfo()
       }
     })
