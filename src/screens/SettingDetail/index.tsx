@@ -4,13 +4,13 @@ import { ScrollView, TouchableOpacity, View } from 'react-native'
 import PageContent from '@/components/PageContent'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
-import LandscapeCentered from '@/components/LandscapeCentered'
 import { pop } from '@/navigation'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { useSafeAreaBottom, useNavTransitioning, useStatusbarHeight } from '@/store/common/hook'
 import { designSpacing } from '@/theme/DesignTokens'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { useButtonRadius } from '@/utils/buttonRadius'
 import { setComponentId } from '@/core/common'
 import { COMPONENT_IDS } from '@/config/constant'
@@ -52,6 +52,7 @@ export default memo(({ settingId, componentId }: {
 }) => {
   const theme = useTheme()
   const t = useI18n()
+  const hInset = usePageHorizontalInset()
   // 「按钮圆角」需订阅后行内覆盖（createStyle 的样式模块加载时已固化）。
   // 传参口径见下方 styles.backButton 的注释：本返回钮声明了 44 的固定热区，故用 44 当分母。
   const buttonRadius = useButtonRadius()
@@ -83,16 +84,18 @@ export default memo(({ settingId, componentId }: {
   ), [settingId])
 
   const contentStyle = useMemo(() => ({
-    // 设置详情内容离屏幕边缘过近，水平内边距从 lg(24) 提到 xl(32)
-    paddingHorizontal: designSpacing.xl,
+    // 水平内边距统一为「屏宽 6%」（usePageHorizontalInset），与页头/主页同源，任意分辨率下对齐。
+    paddingHorizontal: hInset,
     paddingTop: designSpacing.sm,
     paddingBottom: designSpacing.xl + safeAreaBottom,
-  }), [safeAreaBottom])
+  }), [hInset, safeAreaBottom])
 
   return (
     <PageContent>
-      <LandscapeCentered>
-        <View style={{ ...styles.header, paddingTop: statusBarHeight + designSpacing.sm }}>
+      {/* 不再用 LandscapeCentered 写死限宽（默认 maxWidth 1000 会居中变窄）；
+          改为全宽（100%），与歌单/推荐主页的左右宽度一致，内容水平边距走 lg(24)。 */}
+      <View style={{ flex: 1 }}>
+        <View style={{ ...styles.header, paddingTop: statusBarHeight + designSpacing.sm, paddingHorizontal: hInset }}>
           <TouchableOpacity
             style={[
               styles.backButton,
@@ -131,7 +134,7 @@ export default memo(({ settingId, componentId }: {
         >
           <ActiveScreen />
         </ScrollView>
-      </LandscapeCentered>
+      </View>
       {/* 登录弹窗必须挂在本页面视图树内：RN Modal 仅在宿主视图挂在窗口上时呈现，
           挂在被 Home 托管的树里会因 Home 被 push 页面覆盖（self.window == nil）而不显示 */}
       <WebLoginManager />
