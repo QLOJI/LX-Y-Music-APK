@@ -7,6 +7,7 @@ import { designRadius, designSpacing } from '@/theme/DesignTokens'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useStatusbarHeight } from '@/store/common/hook'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { useI18n } from '@/lang'
 import commonState from '@/store/common/state'
 import { COMPONENT_IDS } from '@/config/constant'
@@ -23,6 +24,7 @@ export default memo(() => {
   const theme = useTheme()
   const t = useI18n()
   const statusBarHeight = useStatusbarHeight()
+  const hInset = usePageHorizontalInset()
   // 列表末尾的避让：上限（展开态顶边 + 缝）/ 下限（收起态顶边 + 缝），再按实测内容高收口
   // （第 77 轮第 1 条，见 resolveListBottomClearance 的说明）
   const clearanceMax = useListBottomClearance()
@@ -71,17 +73,20 @@ export default memo(() => {
     // 现在取「不随滚动改变」的常量：展开态顶边 + designSpacing.sm 呼吸缝（用户第 74 轮
     //「设置距离小了点」→ 在实测顶边之外再给一道缝，比第 73 轮的 168 多 12pt）。
     // 代价见 useListBottomClearance 的注释：收起态下末尾会多出 tab 栏那一层空白。
-    paddingBottom: listClearance,
+    // 用**展开态**最大避让 clearanceMax（= useListBottomClearance，不随 Tab 栏收起变）：
+    // 之前用 resolve 后的 listClearance，内容溢出时它被夹到「收起态」更小的值，而迷你播放器
+    // 实际是展开态 ⇒ 末项「关于 LX-Y Music」被压在展开态播放器下方、点不到。
+    // 用常量展开态避让即可：它不随收起/展开变化 ⇒ 不会触发第 73 轮那个自馈碰撞环。
+    paddingBottom: clearanceMax,
     // 安卓没有 iOS 的自动安全区顶部 inset：推荐页显式补了 paddingTop=statusBarHeight，
     // 设置页若只靠 PageHeader 的 max(sm, statusBarHeight-md) 就会顶到最上面、比推荐页高。
     // 这里在安卓端补上同一段，标题才与推荐页同一条水平线。iOS 保持原自动 inset 行为。
     paddingTop: Platform.OS === 'ios' ? 0 : statusBarHeight,
-  }), [listClearance, statusBarHeight])
+  }), [clearanceMax, statusBarHeight])
 
-  // 分类列表的水平内边距与页头大标题、以及歌单页的左右基准统一为 lg(24)：
-  // 此前是 xl(32)，比标题「设置」右缩 8pt，切到歌单/推荐页时整列会横向错位。
-  // 用内联常量而非 createStyle，是为了保持原始值不被 scaleSizeW 再放大一次。
-  const listStyle = useMemo(() => ({ paddingHorizontal: designSpacing.lg }), [])
+  // 分类列表的水平内边距与页头大标题统一为「屏宽 6%」（usePageHorizontalInset）：
+  // 与 PageHeader 同源，任意分辨率下标题与列表左缘严格对齐、不会错位。
+  const listStyle = useMemo(() => ({ paddingHorizontal: hInset }), [hInset])
 
   // 分类入口统一走「推荐页排行榜按钮」那套视觉语言：圆角 + 1px 边框 + 半透明主题色底。
   // 底色与边框随「按钮透明度」淡出；文字色与右侧 chevron 图标不动。
@@ -101,6 +106,11 @@ export default memo(() => {
         style={styles.content}
         contentContainerStyle={contentContainer}
         keyboardShouldPersistTaps="always"
+        // 上下滑动的弹性/回弹：iOS 用 bounces + alwaysBounceVertical（内容不满屏也回弹），
+        // 安卓用 overScrollMode='always' 打开边缘回弹/拉伸，恢复「滚动有弹性」的手感。
+        bounces={true}
+        alwaysBounceVertical={true}
+        overScrollMode="always"
         showsVerticalScrollIndicator={false}
         onLayout={(e) => {
           const viewport = e.nativeEvent.layout.height
