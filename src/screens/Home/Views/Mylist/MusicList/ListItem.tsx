@@ -21,6 +21,7 @@ import useCoverUrl from '@/utils/hooks/useCoverUrl'
 import { getQualityBadge } from '@/utils/musicQualityBadge'
 import { designTypography } from '@/theme/DesignTokens'
 import { useButtonRadius } from '@/utils/buttonRadius'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 // 【第 24 轮】行内样式统一：歌曲行的几何/字重/字号只有 components/common/songRowStyles.ts 一份
 // （此前本组件的封面盒、副标题字号、爱心/⋮ 按钮几何与 OnlineList 各行其是 = 用户报的「位置不统一」）。
 import { songRowMetrics, songRowStyles as styles } from '@/components/common/songRowStyles'
@@ -80,6 +81,7 @@ const ListItem = memo(
     qualityShowHighest,
   }: ListItemProps & { qualityShowHighest: boolean }) => {
     const theme = useTheme()
+    const hInset = usePageHorizontalInset()
     // 【第 68 轮第 1 条】「我的列表」长按多选选中行的底色改由「歌曲高亮透明度」单独控制
     const songHighlightOpacity = useSettingValue('theme.songHighlightOpacity')
     // 封面 54×54；点赞/更多图标按钮高度为行高 ITEM_HEIGHT=scaleSizeH(70) 的 80% ≈ 56
@@ -146,6 +148,9 @@ const ListItem = memo(
           ...styles.listItem,
           width: rowInfo.rowWidth,
           height: ITEM_HEIGHT,
+          // 歌曲行左右留白统一为「屏宽 6%」，与页面标题/胶囊同一条左基准线。
+          paddingLeft: hInset,
+          paddingRight: hInset,
           // 选中行高亮底色：只改颜色 alpha，不用容器 opacity——否则文字图标会一起变淡
           // 【第 46 轮】底色改用专门的歌曲行语义 token（比原先的 c-primary-background-hover 深一档），
           // 后者还兼着评论输入框等非行面；见 theme/themes/index.ts。

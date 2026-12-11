@@ -31,6 +31,7 @@ import { useButtonRadius } from '@/utils/buttonRadius'
 import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
 import { useListBottomClearance, useListBottomClearanceFloor, resolveListBottomClearance } from '@/utils/tabBarCollapse'
 import PageTopInset from '@/components/common/PageTopInset'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import Loading from '@/components/common/Loading'
 import { Navigation } from 'react-native-navigation'
 import OpenList from '../SongList/HeaderBar/OpenList'
@@ -73,6 +74,7 @@ const FixedPlaylistCard = memo(({
   onShowMenu: (item: ListItemInfo, position: MenuPosition) => void
 }) => {
   const theme = useTheme()
+  const hInset = usePageHorizontalInset()
   const buttonOpacity = useSettingValue('theme.buttonOpacity')
   const activeId = useActiveListId()
   const fetching = useListFetching(item.id)
@@ -85,6 +87,8 @@ const FixedPlaylistCard = memo(({
   const cardStyle = useMemo(
     () => [
       styles.cardContainer,
+      // 列表名卡片左右边距统一为「屏宽 6%」，与「我的」标题同一条左基准线。
+      { marginHorizontal: hInset },
       {
         height: CARD_HEIGHT,
         backgroundColor: applyOpacity(
@@ -183,6 +187,7 @@ const PlaylistCard = memo(({
   onDragCancel: () => void
 }) => {
   const theme = useTheme()
+  const hInset = usePageHorizontalInset()
   const buttonOpacity = useSettingValue('theme.buttonOpacity')
   const activeId = useActiveListId()
   const fetching = useListFetching(item.id)
@@ -302,6 +307,8 @@ const PlaylistCard = memo(({
       onLayout={(e) => { onLayoutHeight(userListIndex, e.nativeEvent.layout.height) }}
       style={[
         styles.cardContainer,
+      // 列表名卡片左右边距统一为「屏宽 6%」，与「我的」标题同一条左基准线。
+      { marginHorizontal: hInset },
         {
           height: CARD_HEIGHT,
           backgroundColor,
@@ -360,6 +367,7 @@ const PlaylistCard = memo(({
 
 export default memo(() => {
   const theme = useTheme()
+  const hInset = usePageHorizontalInset()
   // 状态栏高度：列表关掉 iOS 自动安全区 inset 后，用它显式补出顶部间距。
   const statusBarHeight = useStatusbarHeight()
   const buttonOpacity = useSettingValue('theme.buttonOpacity')
@@ -947,7 +955,7 @@ export default memo(() => {
     <View style={{ paddingTop: statusBarHeight }}>
       {pullIndicator}
       <PageTopInset />
-      <View style={styles.pageHeader}>
+      <View style={[styles.pageHeader, { paddingHorizontal: hInset }]}>
         <Text style={styles.pageTitle} size={34} color={theme['c-font']}>
           {t('discovery_tab_playlists')}
         </Text>

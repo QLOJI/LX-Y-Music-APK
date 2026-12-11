@@ -503,7 +503,7 @@ export default memo(() => {
           // 全部榜单仍从底部 Tab「排行榜」进入
           <View style={[styles.sectionGap, styles.wideRow]}>
             {dailyRecNav ? (
-              <View style={styles.wideDaily}>
+              <View style={[styles.wideDaily, { paddingLeft: hInset }]}>
                 <DailyRecommendCard
                   title={t('discovery_daily_title')}
                   subtitle={t('discovery_daily_subtitle')}
@@ -514,13 +514,13 @@ export default memo(() => {
             {boards.length ? (
               <View style={styles.wideBoards}>
                 <Text
-                  style={styles.sectionTitle}
+                  style={[styles.sectionTitle, { paddingHorizontal: hInset }]}
                   size={designTypography.title}
                   color={theme['c-font']}
                 >
                   {t('nav_top')}
                 </Text>
-                <View style={styles.boardGrid}>
+                <View style={[styles.boardGrid, { paddingHorizontal: hInset }]}>
                   {boards.slice(0, 8).map((board) => renderBoardCard(board, true))}
                 </View>
               </View>
@@ -529,7 +529,7 @@ export default memo(() => {
         ) : (
           <>
             {dailyRecNav ? (
-              <View style={styles.daily}>
+              <View style={[styles.daily, { paddingHorizontal: hInset }]}>
                 <DailyRecommendCard
                   title={t('discovery_daily_title')}
                   subtitle={t('discovery_daily_subtitle')}
@@ -541,7 +541,7 @@ export default memo(() => {
             {boards.length ? (
               <View style={styles.sectionGap}>
                 <Text
-                  style={styles.sectionTitle}
+                  style={[styles.sectionTitle, { paddingHorizontal: hInset }]}
                   size={designTypography.title}
                   color={theme['c-font']}
                 >
@@ -551,7 +551,7 @@ export default memo(() => {
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   delaysContentTouches={false}
-                  contentContainerStyle={styles.boardContent}
+                  contentContainerStyle={[styles.boardContent, { paddingHorizontal: hInset }]}
                 >
                   {boards.map((board) => renderBoardCard(board, false))}
                 </ScrollView>
