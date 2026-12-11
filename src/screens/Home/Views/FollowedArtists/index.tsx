@@ -11,6 +11,7 @@ import { useHorizontalMode } from '@/utils/hooks'
 import { useI18n } from '@/lang'
 import PageTopInset from '@/components/common/PageTopInset'
 import DetailPageTitle from '@/components/common/DetailPageTitle'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import SwipeBackArea from '@/components/common/SwipeBackArea'
 import { setNavActiveId } from '@/core/common'
 import { useBottomOverlayInset } from '@/store/common/hook'
@@ -28,6 +29,7 @@ export default memo(() => {
   const theme = useTheme()
   const t = useI18n()
   const isHorizontal = useHorizontalMode()
+  const hInset = usePageHorizontalInset()
   // 底部悬浮层（迷你播放器 + 底部 Tab + 安全区）统一避让高度
   const bottomInset = useBottomOverlayInset()
   const onRefresh = useCallback(() => {
@@ -91,7 +93,7 @@ export default memo(() => {
           pullScrollProps.onScrollBeginDrag?.(e)
         }}
         data={followedArtists}
-        contentContainerStyle={{ paddingBottom: bottomInset }}
+        contentContainerStyle={{ paddingBottom: bottomInset, paddingHorizontal: hInset }}
         key={isHorizontal ? 'horizontal' : 'vertical'}
         numColumns={isHorizontal ? 2 : 1}
         renderItem={({ item }) => (
@@ -100,7 +102,7 @@ export default memo(() => {
           </View>
         )}
         keyExtractor={item => String(item.id)}
-        columnWrapperStyle={isHorizontal ? styles.columnWrapper : undefined}
+        columnWrapperStyle={isHorizontal ? { paddingHorizontal: 0 } : undefined}
       />
       </Animated.View>
       </View>

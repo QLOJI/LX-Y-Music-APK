@@ -17,6 +17,7 @@ import DetailPageTitle from '@/components/common/DetailPageTitle'
 import userState from '@/store/user/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { toast, confirmDialog, createStyle } from '@/utils/tools'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { useTheme } from '@/store/theme/hook'
 import SonglistDetail from '../../../SonglistDetail'
 import { type ListInfoItem } from '@/store/songlist/state'
@@ -57,6 +58,7 @@ export default memo(() => {
   const theme = useTheme()
   const t = useI18n()
   const isHorizontal = useHorizontalMode()
+  const hInset = usePageHorizontalInset()
   const [selectedPlaylist, setSelectedPlaylist] = useState<ListInfoItem | null>(null)
   const [scrollToMusicInfo, setScrollToMusicInfo] = useState<MusicInfoOnline | null>(null)
   const selectedPlaylistRef = useRef(selectedPlaylist)
@@ -303,10 +305,10 @@ export default memo(() => {
               pullScrollProps.onScrollBeginDrag?.(e)
             }}
             data={playlists}
-            contentContainerStyle={{ paddingBottom: bottomInset }}
+            contentContainerStyle={{ paddingBottom: bottomInset, paddingHorizontal: hInset }}
             key={isHorizontal ? 'horizontal' : 'vertical'}
             numColumns={isHorizontal ? 2 : 1}
-            columnWrapperStyle={isHorizontal ? { paddingHorizontal: 8 } : undefined}
+            columnWrapperStyle={isHorizontal ? { paddingHorizontal: 0 } : undefined}
             renderItem={({ item }) => (
               <View style={isHorizontal ? { flex: 1 } : null}>
                 <ListItem item={item} onPress={handleItemPress} onHeartbeatPress={handleHeartbeatPress} onMenuPress={handleMenuPress} />

@@ -11,6 +11,7 @@ import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
 import { toast, confirmDialog } from '@/utils/tools'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import SonglistDetail from '../../../SonglistDetail'
 import commonState from '@/store/common/state'
 import Menu, { type MenuType, type Position } from '@/components/common/Menu'
@@ -78,6 +79,7 @@ export default memo(() => {
   // 被拉成一行很长、左右留白；竖屏保持单列零回归。
   // numColumns 变更时 FlatList 必须重挂载（RN 不支持运行中改列数），故加 key。
   const isHorizontal = useHorizontalMode()
+  const hInset = usePageHorizontalInset()
   const numColumns = isHorizontal ? 2 : 1
 
   const playlists = activeTab === 'created' ? createdPlaylists : collectedPlaylists
@@ -349,7 +351,7 @@ export default memo(() => {
               pullScrollProps.onScrollBeginDrag?.(e)
             }}
             data={playlists}
-            contentContainerStyle={{ paddingBottom: bottomInset, paddingRight: 0 }}
+            contentContainerStyle={{ paddingBottom: bottomInset, paddingHorizontal: hInset }}
             numColumns={numColumns}
             renderItem={({ item }) => (
               <View style={numColumns > 1 ? styles.itemWrapper : undefined}>

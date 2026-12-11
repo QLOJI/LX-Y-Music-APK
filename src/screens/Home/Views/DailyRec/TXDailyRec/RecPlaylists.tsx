@@ -6,6 +6,7 @@ import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
 import { useHorizontalMode } from '@/utils/hooks'
 import { createStyle, toast } from '@/utils/tools'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { useButtonRadius } from '@/utils/buttonRadius'
 import { retryAsync } from '@/utils/retry'
 import { useI18n } from '@/lang'
@@ -70,6 +71,7 @@ export default memo(({ onOpenDetail, active = true }: Props) => {
   const [loadError, setLoadError] = useState('')
   const theme = useTheme()
   const isHorizontal = useHorizontalMode()
+  const hInset = usePageHorizontalInset()
   const t = useI18n()
   // 底部悬浮层（迷你播放器 + 底部 Tab + 安全区）统一避让高度
   const bottomInset = useBottomOverlayInset()
@@ -189,10 +191,10 @@ export default memo(({ onOpenDetail, active = true }: Props) => {
         ref={flatListRef}
         {...pullScrollProps}
         data={playlists}
-        contentContainerStyle={{ paddingBottom: bottomInset }}
+        contentContainerStyle={{ paddingBottom: bottomInset, paddingHorizontal: hInset }}
         key={isHorizontal ? 'horizontal' : 'vertical'}
         numColumns={isHorizontal ? 2 : 1}
-        columnWrapperStyle={isHorizontal ? styles.columnWrapper : undefined}
+        columnWrapperStyle={isHorizontal ? { paddingHorizontal: 0 } : undefined}
         renderItem={({ item }) => (
           <View style={isHorizontal ? styles.itemWrapper : null}>
             <ListItem item={item} onPress={() => { handleItemPress(item) }} />

@@ -4,6 +4,7 @@ import usePullRefresh from '@/components/common/usePullRefresh'
 import Text from '@/components/common/Text'
 import { useSettingValue } from '@/store/setting/hook'
 import { createStyle, toast } from '@/utils/tools'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 import { useHorizontalMode } from '@/utils/hooks'
@@ -29,6 +30,7 @@ export default memo(({ onOpenDetail, active = true }: { onOpenDetail: (info: any
   const theme = useTheme()
   const t = useI18n()
   const isHorizontal = useHorizontalMode()
+  const hInset = usePageHorizontalInset()
   // 底部悬浮层（迷你播放器 + 底部 Tab + 安全区）统一避让高度
   const bottomInset = useBottomOverlayInset()
   const buttonRadius = useButtonRadius()
@@ -175,10 +177,10 @@ export default memo(({ onOpenDetail, active = true }: { onOpenDetail: (info: any
           pullScrollProps.onScrollBeginDrag?.(e)
         }}
         data={playlists}
-        contentContainerStyle={{ paddingBottom: bottomInset }}
+        contentContainerStyle={{ paddingBottom: bottomInset, paddingHorizontal: hInset }}
         key={isHorizontal ? 'horizontal' : 'vertical'}
         numColumns={isHorizontal ? 2 : 1}
-        columnWrapperStyle={isHorizontal ? { paddingHorizontal: 8 } : undefined}
+        columnWrapperStyle={isHorizontal ? { paddingHorizontal: 0 } : undefined}
         renderItem={({ item }) => (
           <View style={isHorizontal ? { flex: 1, maxWidth: '50%' } : null}>
             <ListItem item={item} onPress={handleItemPress} />

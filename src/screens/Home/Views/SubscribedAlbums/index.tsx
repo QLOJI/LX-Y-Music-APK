@@ -16,6 +16,7 @@ import DetailPageTitle from '@/components/common/DetailPageTitle'
 import SwipeBackArea from '@/components/common/SwipeBackArea'
 import { setNavActiveId } from '@/core/common'
 import { useBottomOverlayInset } from '@/store/common/hook'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 
 // lockHold 把 onScroll 作为原生事件映射（Animated.event + useNativeDriver），
 // RN 要求 VirtualizedList 系组件外层是 Animated 组件，否则挂载时抛 invariant。
@@ -34,6 +35,7 @@ export default memo(() => {
   const t = useI18n()
   const cookie = useSettingValue('common.wy_cookie')
   const isHorizontal = useHorizontalMode()
+  const hInset = usePageHorizontalInset()
   // 底部悬浮层（迷你播放器 + 底部 Tab + 安全区）统一避让高度
   const bottomInset = useBottomOverlayInset()
 
@@ -114,7 +116,7 @@ export default memo(() => {
             pullScrollProps.onScrollBeginDrag?.(e)
           }}
           data={subscribedAlbums}
-          contentContainerStyle={{ paddingBottom: bottomInset }}
+          contentContainerStyle={{ paddingBottom: bottomInset, paddingHorizontal: hInset }}
           key={isHorizontal ? 'horizontal' : 'vertical'}
           numColumns={isHorizontal ? 2 : 1}
           renderItem={({ item }) => (
@@ -123,7 +125,9 @@ export default memo(() => {
             </View>
           )}
           keyExtractor={item => String(item.id)}
-          columnWrapperStyle={isHorizontal ? styles.columnWrapper : undefined}
+          // 左右边缘由 contentContainer 的 paddingHorizontal(6%) 统一提供；列间距归零，
+          // 避免再叠一层把左右推到 6% 之外。
+          columnWrapperStyle={isHorizontal ? { paddingHorizontal: 0 } : undefined}
           />
           </Animated.View>
         </View>
