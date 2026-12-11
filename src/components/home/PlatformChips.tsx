@@ -5,6 +5,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { applyOpacity } from '@/utils/colorOpacity'
 import { useButtonRadius } from '@/utils/buttonRadius'
 import { createStyle } from '@/utils/tools'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { controlGap, designSpacing, designTypography } from '@/theme/DesignTokens'
 import Text from '@/components/common/Text'
 
@@ -52,8 +53,14 @@ const styles = createStyle({
 
 const PlatformChips = memo(({ options, selectedId, onChange, noInset }: PlatformChipsProps) => {
   const theme = useTheme()
+  const hInset = usePageHorizontalInset()
   const buttonOpacity = useSettingValue('theme.buttonOpacity')
   const buttonRadius = useButtonRadius()
+  // 平台胶囊行的左右留白统一为「屏宽 6%」，与页面标题/内容同一条左基准线。
+  const contentStyle = useMemo(
+    () => [(noInset ? styles.contentBare : styles.content), { paddingHorizontal: hInset }],
+    [noInset, hInset],
+  )
 
   // 胶囊的底色与边框随「按钮透明度」淡出；只改颜色 alpha，不能用容器 style.opacity
   // ——那会把文字一起变淡，而需求是 0 时「只剩文字」。选中态同样处理，
@@ -80,7 +87,7 @@ const PlatformChips = memo(({ options, selectedId, onChange, noInset }: Platform
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={noInset ? styles.contentBare : styles.content}
+      contentContainerStyle={contentStyle}
       horizontal
       showsHorizontalScrollIndicator={false}
       // 嵌套滚动容器内按钮触摸立即下发，避免概率性点击无响应

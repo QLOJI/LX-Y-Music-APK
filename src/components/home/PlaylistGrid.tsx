@@ -3,6 +3,7 @@ import { View } from 'react-native'
 import { useLayout, useHorizontalMode } from '@/utils/hooks'
 import { scaleSizeW } from '@/utils/pixelRatio'
 import { createStyle } from '@/utils/tools'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { designSpacing } from '@/theme/DesignTokens'
 import type { ListInfoItem } from '@/store/songlist/state'
 import SectionHeader from '@/components/common/SectionHeader'
@@ -19,7 +20,6 @@ interface PlaylistGridProps {
 const MIN_WIDTH_PORTRAIT = scaleSizeW(110)
 const MIN_WIDTH_LANDSCAPE = scaleSizeW(150)
 const GAP = scaleSizeW(20)
-const PADDING = scaleSizeW(designSpacing.lg)
 const ROW_GAP = scaleSizeW(designSpacing.md)
 const MAX_COLUMNS = 10
 
@@ -37,6 +37,7 @@ const styles = createStyle({
 
 const PlaylistGrid = memo(({ title, data, onPressItem }: PlaylistGridProps) => {
   const { onLayout, width } = useLayout()
+  const hInset = usePageHorizontalInset()
   // 横屏判定与歌单页同口径（宽高比 > 1.2 时用更大的最小列宽）
   const isHorizontal = useHorizontalMode()
 
@@ -44,7 +45,7 @@ const PlaylistGrid = memo(({ title, data, onPressItem }: PlaylistGridProps) => {
     // 必须用 useLayout 实测宽度：iPad 横屏时推荐页被 LandscapeCentered 限宽居中，
     // winWidth 是整屏宽，用它算列数会多出一列、卡片越界。
     if (width <= 0) return { num: 2, cardWidth: 0 }
-    const available = width - PADDING * 2
+    const available = width - hInset * 2
     // 极端窄容器直接不渲染，避免算出 0/负列宽
     if (available < MIN_WIDTH_PORTRAIT * 2 + GAP) return { num: 2, cardWidth: 0 }
     const minWidth = isHorizontal ? MIN_WIDTH_LANDSCAPE : MIN_WIDTH_PORTRAIT
@@ -62,13 +63,13 @@ const PlaylistGrid = memo(({ title, data, onPressItem }: PlaylistGridProps) => {
     // 向下取整防浮点误差触发折行。
     const cardWidth = Math.floor((available - GAP * (num - 1)) / num)
     return { num, cardWidth }
-  }, [width, isHorizontal])
+  }, [width, isHorizontal, hInset])
 
   return (
     <View onLayout={onLayout}>
       <SectionHeader title={title} />
       {rowInfo.cardWidth > 0 ? (
-        <View style={styles.grid}>
+        <View style={[styles.grid, { paddingHorizontal: hInset }]}>
           {data.map((item) => (
             <PlaylistCard
               key={`${item.source}-${item.id}`}
