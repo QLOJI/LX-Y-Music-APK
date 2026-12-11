@@ -11,6 +11,7 @@ import { useButtonRadius } from '@/utils/buttonRadius'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useStatusbarHeight } from '@/store/common/hook'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { useI18n } from '@/lang'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
@@ -63,6 +64,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
     const theme = useTheme()
     const buttonOpacity = useSettingValue('theme.buttonOpacity')
     const statusBarHeight = useStatusbarHeight()
+    const hInset = usePageHorizontalInset()
     const t = useI18n()
     const buttonRadius = useButtonRadius()
     // 容器上内边距：styles.container 的 paddingTop（第 17 轮起不再用于任何坐标换算 ——
@@ -117,7 +119,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
     )
 
     return (
-      <View style={[styles.container, { paddingTop: containerPaddingTop }]}>
+      <View style={[styles.container, { paddingTop: containerPaddingTop, paddingHorizontal: hInset }]}>
         <View style={styles.openHeader}>
           {/* 搜索框容器是输入控件（不是按钮），不随「按钮透明度」变化 */}
           <View

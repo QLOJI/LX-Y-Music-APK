@@ -10,6 +10,7 @@ import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { scaleSizeW } from '@/utils/pixelRatio'
 import { createStyle } from '@/utils/tools'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import Text from '@/components/common/Text'
 import { useBottomOverlayInset, useStatusbarHeight } from '@/store/common/hook'
 import { designSpacing } from '@/theme/DesignTokens'
@@ -28,7 +29,8 @@ const GAP = scaleSizeW(20)
 // 24 − gap/2 = 16.5 抵消它。两处常量必须同源同值：改 ListItem 的 gap 就要同步改这里。
 // 这是裸值（内联在 columnWrapperStyle 上，不过 createStyle 的 scaleSizeW），
 // 与 width 的推导口径一致。
-const ROW_INSET = 24 - scaleSizeW(15) / 2
+// 网格行的左右内边距改为动态：首列卡左缘对齐 usePageHorizontalInset（屏宽 6%），
+// 见组件内的 rowInset（= hInset − 卡片自带 gap/2）。原固定值 24 仅对应旧 lg 基准。
 
 export interface ListProps {
   header?: ReactElement
@@ -49,6 +51,9 @@ export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore,
   const [showSource, setShowSource] = useState(false)
   const [status, setStatus] = useState<Status>('idle')
   const { onLayout, width } = useLayout()
+  const hInset = usePageHorizontalInset()
+  // 网格行内边距：抵消卡片自带的 gap/2，使首列卡片左缘正好落在 hInset（屏宽 6%）。
+  const rowInset = useMemo(() => hInset - scaleSizeW(15) / 2, [hInset])
   // 首帧宽度兜底（2026-10-02 用户第 3 条）：本组件此前首帧 `width == 0 ? null`，
   // 把**整块 ListHeaderComponent**（搜索页的搜索框 / 平台胶囊 / 歌曲·歌单·歌手·专辑
   // 按钮行）连同列表一起从树里摘掉一帧 —— 点「歌单」tab 时就是「整条头部消失一帧
@@ -149,7 +154,7 @@ export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore,
     // 网格行左右各 ROW_INSET 内边距（见下方 columnWrapperStyle.paddingHorizontal），
     // 列宽必须按扣除后的可用宽度计算，否则每列比实际槽位宽，相邻列会盖住标题末尾的字。
     // 注意这些不是「FlatList 框架自带」——它们来自我们自己写的那对 padding，改一处必须改两处。
-    const available = effectiveWidth - ROW_INSET * 2
+    const available = effectiveWidth - rowInset * 2
     const minWidth = isHorizontal ? MIN_WIDTH_LANDSCAPE : MIN_WIDTH_PORTRAIT
     let w = available - GAP
     let n = available / (minWidth + GAP)
@@ -160,7 +165,7 @@ export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore,
       num,
       width: (available - GAP) / num,
     }
-  }, [effectiveWidth, isHorizontal])
+  }, [effectiveWidth, isHorizontal, rowInset])
   // console.log(rowNum)
   const list = useMemo(() => {
     const list = [...currentList]
@@ -210,7 +215,7 @@ export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore,
         // 2026-10-02（用户第 1 条「左对齐」）：该内边距由 10 改为 ROW_INSET，
         // 使第一列卡片左缘 = ROW_INSET + gap/2 = 24pt，与页面标题/胶囊行同左基准线
         // （改前是 17.5pt，比标题右缩 6.5pt）。列宽公式同步用 ROW_INSET*2 扣减。
-        columnWrapperStyle={{ justifyContent: 'space-evenly', paddingHorizontal: ROW_INSET }}
+        columnWrapperStyle={{ justifyContent: 'space-evenly', paddingHorizontal: rowInset }}
         numColumns={rowInfo.num}
         data={list}
         contentContainerStyle={{ paddingBottom: bottomInset }}

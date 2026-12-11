@@ -7,6 +7,7 @@ import { useI18n } from '@/lang'
 import { useSettingValue } from '@/store/setting/hook'
 import { forceSyncNavActiveId, setNavActiveId } from '@/core/common'
 import { createStyle, toast } from '@/utils/tools'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { retryAsync } from '@/utils/retry'
 import { applyOpacity } from '@/utils/colorOpacity'
 import { useButtonRadius } from '@/utils/buttonRadius'
@@ -146,6 +147,7 @@ const styles = createStyle({
 export default memo(() => {
   const theme = useTheme()
   const statusBarHeight = useStatusbarHeight()
+  const hInset = usePageHorizontalInset()
   // 底部悬浮层（迷你播放器 + 底部 Tab + 安全区）统一避让高度
   const bottomInset = useBottomOverlayInset()
   // 宽屏判定（iPad 竖屏 768+ / iPad 横屏右栏；iPhone 全系 < 700 不受影响）：
@@ -365,8 +367,10 @@ export default memo(() => {
   const headerStyle = useMemo(
     () => StyleSheet.compose(styles.header, {
       paddingTop: Math.max(designSpacing.sm, statusBarHeight - designSpacing.md),
+      // 左右留白统一为「屏宽 6%」，与平台胶囊行/歌单网格同一条左基准线。
+      paddingHorizontal: hInset,
     }),
-    [statusBarHeight],
+    [statusBarHeight, hInset],
   )
 
   const titleStyle = useMemo(

@@ -8,6 +8,7 @@ import { createStyle } from '@/utils/tools'
 import { type Source } from '@/store/songlist/state'
 import { useTheme } from '@/store/theme/hook'
 import { useStatusbarHeight } from '@/store/common/hook'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { controlGap, designSpacing, pageTitleGap, pageTitleLineHeight } from '@/theme/DesignTokens'
 import Text from '@/components/common/Text'
 
@@ -31,6 +32,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
     const sourceChipsRef = useRef<SourceChipsType>(null)
     const theme = useTheme()
     const statusBarHeight = useStatusbarHeight()
+    const hInset = usePageHorizontalInset()
 
     useImperativeHandle(
       ref,
@@ -46,7 +48,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
 
     return (
       <View style={[styles.container, { paddingTop: Math.max(designSpacing.sm, statusBarHeight - designSpacing.md) }]}>
-        <Text style={styles.title} size={34} color={theme['c-font']}>{title}</Text>
+        <Text style={[styles.title, { paddingHorizontal: hInset }]} size={34} color={theme['c-font']}>{title}</Text>
         <SourceChips ref={sourceChipsRef} onSourceChange={onSourceChange} />
         <View style={styles.sortRow}>
           <SortTab ref={sortTabRef} onSortChange={onSortChange} />
