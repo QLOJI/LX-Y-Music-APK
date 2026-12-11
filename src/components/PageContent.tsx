@@ -41,7 +41,9 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
   // 模糊还没算好）仍保留淡入，避免“空白底 → 背景”的硬跳变。
   const hadBlurredPicAtMount = useRef(blurredPicUri != null).current
   // 首帧底色 / 淡入起点色：优先用背景图平均色（与该页真实背景接近），未知时退回主题底色。
-  const bgLayerColor = blurredPicColor ?? theme['c-content-background']
+  // 未解码前的兜底底色优先用主题主背景（c-main-background），而不是 c-content-background
+  // （浅色主题接近纯白，会让进详情页首帧透出一层白 → 闪烁）。
+  const bgLayerColor = blurredPicColor ?? theme['c-main-background']
 
   // 仅当“开启背景淡入”且“当前确实有动态/自定义背景”且“首帧画不出背景”时才淡入；否则直接显示。
   const shouldFade = backgroundFadeIn && !!pic && !hadBlurredPicAtMount
