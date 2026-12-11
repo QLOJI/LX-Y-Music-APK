@@ -134,7 +134,7 @@ const guardPush = async(promise: Promise<string> | undefined, id: COMPONENT_IDS)
 const getPushBackgroundColor = (theme: LX.ActiveTheme) => {
   const bgPic = commonState.bgPic || settingState.setting['theme.customBgPicPath']
   if (!bgPic) return theme['c-main-background']
-  return getCachedBgPicColor(bgPic, Number(settingState.setting['theme.blur']) || 0) ?? theme['c-content-background']
+  return getCachedBgPicColor(bgPic, Number(settingState.setting['theme.blur']) || 0) ?? theme['c-main-background']
 }
 
 // 方向策略（一个包适配 iPhone/iPad）：
