@@ -125,7 +125,10 @@ export const applyCurrentVolume = async() => {
   // 落在设定值上，之后那次「渐入」的斜坡第一拍就只是把同一个值再写一遍（听感上等于
   // 没有淡入），用户听到的还是新歌硬起播。让行不会把音量留在低处：渐入斜坡、渐出后的
   // 真暂停、以及预约的兜底期限各自都会把音量收尾到设定值（volumeFade 里）。
-  if (Platform.OS == 'ios' && isVolumeFadeActive()) return
+  // 【Android 支持】渐入渐出在途时整个让行——两端通用。此前只在 iOS 让行，安卓起播会把
+  // 音量一把写回设定值、把渐入当场作废（且 syncVolumeFadeState 会 stopRamp）。让行不会把
+  // 音量留在低处：渐入斜坡 / 渐出后的真暂停 / 预约兜底期限各自都会把音量收尾到设定值。
+  if (isVolumeFadeActive()) return
   syncVolumeFadeState(settingState.setting['player.volume'])
   await TrackPlayer.setVolume(settingState.setting['player.volume'])
 }

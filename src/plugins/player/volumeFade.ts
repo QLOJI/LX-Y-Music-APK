@@ -182,8 +182,12 @@ import settingState from '@/store/setting/state'
  *   这样即便某条恢复路径没走 setPlay（系统打断结束后的自动续播等），'playing' 里的兜底
  *   也会把音量恢复成用户设定值 —— 绝不会出现「恢复播放却没声音」。
  *
- * 只在 iOS 生效：Android 侧的播放器封装没有 controller.ts 里的 'playing' 兜底，
- * 「暂停后音量停在 0、被别的路径恢复播放」会变成没声音，所以那里按老口径直通（不淡）。
+ * 【Android 支持】早期只在 iOS 生效：那时 controller.ts 的 'playing' 分支只给 iOS 调
+ * applyVolumeOnPlayStart，安卓「暂停后音量停在 0、被别的路径恢复播放」会没声音。现在
+ * controller.ts 已把安卓 TrackPlayer 驱动的 'playing' 也接到 applyVolumeOnPlayStart，
+ * 本文件的斜坡 / 预约逻辑对两端通用（斜坡写的是 TrackPlayer.setVolume，安卓本就支持）。
+ * 兜底期限（ARM_TIMEOUT）保证：即便某次 'playing' 没来，到点也会把音量恢复成设定值，
+ * 绝不会永久静音。volumeFade 的渐入 / 渐出因此 iOS / Android 一致。
  */
 
 /**
@@ -382,7 +386,6 @@ const silenceBothEngines = () => {
  * 与 utils.ts 的同名分发同口径（此处不 import 以免成环，理由见文件头）。
  */
 const probeEngineState = async(): Promise<string> => {
-  if (Platform.OS != 'ios') return 'unknown'
   try {
     if (isNativeFlacActive()) return await getNativeFlacState()
     return await TrackPlayer.getState()
@@ -523,7 +526,6 @@ const beginFadeInArm = (timeoutMs: number) => {
  * @returns 是否已建立预约（起播路径据此把引擎的**起始音量**也传 0）
  */
 const armFadeIn = (timeoutMs: number): boolean => {
-  if (Platform.OS != 'ios') return false
   if (fadingOut) {
     // 【第 51 轮】渐出途中收到播放意图：**用户的最后一次按键赢**。
     // `pauseSeq++` 让在途那条 fadeOutThenPause 在斜坡结束后跳过真暂停；
@@ -593,7 +595,6 @@ export const armVolumeStartFadeIn = () => {
  * @returns 是否真的起了斜坡（已有斜坡在跑 / 正在渐出时返回 false，不叠第二层）
  */
 export const fadeInFromCurrentLevel = (): boolean => {
-  if (Platform.OS != 'ios') return false
   // 渐出在途：用户要的是「停 / 换曲」，不许被一次重取反手拉回来（与 applyVolumeOnPlayStart 同一口径）
   if (fadingOut) return false
   // 已有斜坡在跑（在途渐入 / 上一次重取的渐入）→ 不叠，避免两层斜坡互顶
@@ -619,9 +620,9 @@ export const applyVolumeOnPlayStart = async() => {
   // 【第 63 轮第 2 条】时长按设置现读一次，同一拍里两处斜坡共用（方案与曲线快照同理：
   // 一次渐入不该因为用户正好在拖滑块而被切成两段）
   const duration = fadeInMs()
-  if (Platform.OS != 'ios' || !fadeInArmed) {
-    if (Platform.OS == 'ios' && fadingOut) return
-    if (Platform.OS == 'ios' && fadeTimer != null) return
+  if (!fadeInArmed) {
+    if (fadingOut) return
+    if (fadeTimer != null) return
     // 【第 56 轮·追加】未预约这一支也要走斜坡 —— 系统打断结束的「自动续播」就落在这里。
     // 原生侧重启引擎 / 重发 'playing' 与 JS 侧的预约（setPlay → armVolumeFadeIn）是两条
     // 互不等待的异步路径，谁先到没有保证：'playing' 抢先的那些次序里 fadeInArmed 还是 false。
@@ -631,12 +632,8 @@ export const applyVolumeOnPlayStart = async() => {
     //   · 账本在低处（真被自动暂停压过）→ 由小变大的渐入；
     //   · 账本已经 ≈ 目标值（音量根本没被压过，例如短暂系统音、播放中的重缓冲）→
     //     rampVolume 内部按 MIN_RAMP_DELTA 短路成直写，与改动前逐字节一致。
-    // Android 仍然直通（那边没有 controller 的 'playing' 兜底，见文件头末段）。
-    if (Platform.OS == 'ios') {
-      await rampVolume(target, duration)
-      return
-    }
-    await writeVolume(target)
+    // 未预约（含 iOS / Android）：走渐入斜坡；账本已≈目标时内部按 MIN_RAMP_DELTA 短路成直写。
+    await rampVolume(target, duration)
     return
   }
   fadeInArmed = false
@@ -672,11 +669,6 @@ export const fadeOutThenPause = async(pause: () => Promise<unknown> | unknown) =
   // 渐出优先于任何还没跑完的渐入预约：用户要的是「停」，不是接着升音量
   fadeInArmed = false
   clearArmTimer()
-  if (Platform.OS != 'ios') {
-    stopRamp()
-    await Promise.resolve(pause()).catch(() => {})
-    return
-  }
   if (fadingOut) {
     // 上一次渐出还没走完（连点两次暂停）：不叠第二层斜坡，但暂停动作必须执行
     await Promise.resolve(pause()).catch(() => {})
@@ -725,7 +717,6 @@ export const isVolumeFadeActive = () => fadeInArmed || fadeTimer != null || fadi
  * 不碰 `fadeInArmed`：新歌的起播渐入由 resourceLoader 的 armVolumeStartFadeIn 另行立预约。
  */
 export const cancelPendingFadeOut = () => {
-  if (Platform.OS != 'ios') return
   pauseSeq++
   stopRamp()
 }
@@ -750,7 +741,6 @@ export const cancelPendingFadeOut = () => {
  * 根本走不到这里 —— 所以「自动重贴」不会误伤渐入（见文件头与那两处的注释）。
  */
 export const syncVolumeFadeState = (volume: number) => {
-  if (Platform.OS != 'ios') return
   if (typeof volume != 'number' || !Number.isFinite(volume)) return
   stopRamp()
   currentVolume = clamp01(volume)

@@ -282,8 +282,10 @@ export const initUnifiedPlayerController = () => {
               void applyVolumeOnPlayStart()
               void setNativeFlacRate(settingState.setting['player.playbackRate'])
               void getPositionStamped().then(async(stamped) => playNowPlaying({ elapsedTime: stamped.position, ...elapsedSnapshotFields(stamped), playbackRate: settingState.setting['player.playbackRate'] }).catch(() => {}))
-            } else if (Platform.OS == 'ios') {
-              // 【第 39 轮第 4 条】同上：带渐入预约时走斜坡，否则等价于原来的 setVolume（AVPlayer 路径）
+            } else {
+              // 【第 39 轮第 4 条 / Android】带渐入预约时走斜坡，否则等价于原来的 setVolume。
+              // Android（TrackPlayer 驱动）此前没接这句 → 安卓上渐入渐出不生效；现在两端共用，
+              // armVolumeFadeIn 的兜底期限保证声音绝不会永久停在 0。
               void applyVolumeOnPlayStart()
             }
             if (Platform.OS == 'ios' && playerState.musicInfo.id) {
