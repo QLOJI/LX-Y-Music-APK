@@ -5,7 +5,8 @@ import { useTheme } from '@/store/theme/hook'
 import { playNext, playPrev, togglePlay } from '@/core/player/player'
 // import { scaleSizeW } from '@/utils/pixelRatio'
 import { useIsPlay } from '@/store/player/hook'
-import { useLayout } from '@/utils/hooks'
+import { useWindowSize } from '@/utils/hooks'
+import { useLandscapeLayout, getLeftWidth } from '@/utils/landscapeLayout'
 import { marginLeft } from '../constant'
 import { BTN_WIDTH } from '../MoreBtn/Btn'
 import { useButtonRadius } from '@/utils/buttonRadius'
@@ -62,14 +63,21 @@ const TogglePlayBtn = ({ size }: { size: number }) => {
 
 const MIN_SIZE = BTN_WIDTH * 1.5
 export default () => {
-  const { onLayout, height, width } = useLayout()
-  // 适当缩小按钮：高度占容器的 80%，宽度限制收紧到 38%
+  const { width: winWidth } = useWindowSize()
+  const layout = useLandscapeLayout()
+  // 用**窗口 / 布局档位**（进入详情页、转场过程中恒定不变）推导按钮尺寸，而不是实测「内容行」
+  // 高度：内容行高度由按钮自身撑出，size ↔ height 会形成反馈环 —— 挂载时逐帧长大直到收敛，
+  // 肉眼看到的就是「进入播放详情页时上一首/播放/下一首按钮放大一下」。窗口尺寸恒定 ⇒
+  // 首帧即终值、大小不变。宽度直接取左半区可用宽（与原先实测的 width 同源）。
+  const leftWidth = getLeftWidth(winWidth, layout)
+  const available = Math.max(leftWidth - marginLeft, 1)
+  // 适当缩小按钮：宽度限制收紧到 38%（高度项已去掉，避免与按钮自身形成反馈）
   const size = Math.max(
-    Math.min(height * 0.8, (width - marginLeft) * 0.52 * 0.38) * global.lx.fontSize,
+    Math.round(available * 0.52 * 0.38 * global.lx.fontSize),
     MIN_SIZE,
   )
   return (
-    <View style={{ ...styles.content, gap: size * 0.5 }} onLayout={onLayout}>
+    <View style={{ ...styles.content, gap: size * 0.5 }}>
       <PrevBtn size={size} />
       <TogglePlayBtn size={size} />
       <NextBtn size={size} />
