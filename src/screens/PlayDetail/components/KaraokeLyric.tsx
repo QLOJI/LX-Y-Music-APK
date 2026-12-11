@@ -122,14 +122,10 @@ const KaraokeWords = memo(({
     // 暂停时不省就是白烧。这里【不清零逐字状态】：已唱的字要保持亮着（归零会让整行瞬间褪色、
     // 恢复播放时再跳回来）。恢复播放后 effect 重跑，第一帧按冻结的时钟算出的仍是当前状态，
     // 天然无缝。暂停时补写一次横向进度，避免切页回到行首。
-    if (!isPlay || !appActive) return
     // 本行在行表中的位置（按起点时间精确匹配：调用方传入的 lineTime 就是本行 time）。
     // 匹配不到（行表未就绪/非当前歌词表）时不启用钳制，保守跳过。
     const myLineIndex = lines.findIndex((l) => l.time === lineTime)
-    let raf = 0
-    const tick = () => {
-      // 【第 177 轮】可见性由调用方的 isActive 表达（被评论 / 设置盖住时父级会把
-      // isActive 置 false，本 effect 直接 cancelAnimationFrame，不再逐帧空转）。
+    const applyFrame = () => {
       // audioClock 返回秒，歌词时间为毫秒
       const t = audioClock.getTime() * 1000
       let s = getWordState(words, t - lineTime)
@@ -153,11 +149,19 @@ const KaraokeWords = memo(({
         stateRef.current = s
         setState(s)
       }
+    }
+    // 【关键】先算一帧（**即便暂停 / 退后台 / 刚进入详情页**）：用冻结的 audioClock 把逐字
+    // 进度设到「当前该在哪」。此前 `!isPlay` 时直接 return、不补帧 —— 于是进入一个**暂停中**
+    // 的歌（迷你播放器在、但没在播）时，逐字状态停在初始「全未唱」，看起来被清空；暂停时同理。
+    applyFrame()
+    if (!isPlay || !appActive) return
+    let raf = 0
+    const tick = () => {
+      applyFrame()
       raf = requestAnimationFrame(tick)
     }
-    // 先同步算一帧再进 rAF 循环：从「被盖住」恢复时，当前进度在本次 effect 内就位，
-    // 不会先画一帧旧状态。
-    tick()
+    // 已在上面同步算过一帧，这里直接进 rAF 循环。
+    raf = requestAnimationFrame(tick)
     return () => { cancelAnimationFrame(raf) }
   }, [words, lineTime, isActive, isPlay, appActive, scrollProgress, animated])
 
@@ -229,13 +233,7 @@ const KaraokeText = memo(({
       const elapsed = audioClock.getTime() * 1000 - startTime
       return Math.min(Math.max(elapsed / duration, 0), 1)
     }
-    // 暂停即停帧（原因同 KaraokeWords）；同样【保留当前高亮进度】，不清零——
-    // 归零会让暂停瞬间已唱部分整段褪色、恢复后再一次性跳回来。
-    // 横向滚动进度补写一次：暂停/切页回来时不要退回行首。
-    if (!isPlay || !appActive) return
-    let raf = 0
-    const tick = () => {
-      // 【第 177 轮】同 KaraokeWords：可见性已由调用方的 isActive 承载。
+    const applyOnce = () => {
       // audioClock 返回秒，歌词时间为毫秒
       const next = readProgress()
       scrollProgress?.setValue(next)
@@ -243,10 +241,18 @@ const KaraokeText = memo(({
         lastProgressRef.current = next
         progress.setValue(next)
       }
+    }
+    // 【关键·同 KaraokeWords】先算一帧（**即便暂停 / 退后台 / 刚进入详情页**）：用冻结的
+    // audioClock 把高亮宽度设到当前比例。此前 `!isPlay` 直接 return 不补帧 → 进入一个
+    // **暂停中**的歌时高亮进度停在初始 0（看起来被清空）；暂停时同理保持在当时比例。
+    applyOnce()
+    if (!isPlay || !appActive) return
+    let raf = 0
+    const tick = () => {
+      applyOnce()
       raf = requestAnimationFrame(tick)
     }
-    // 同 KaraokeWords：先同步算一帧，恢复可见时第一帧就是当前进度。
-    tick()
+    raf = requestAnimationFrame(tick)
     return () => { cancelAnimationFrame(raf) }
   }, [startTime, endTime, isActive, isPlay, appActive, progress, text, scrollProgress, animated])
 
