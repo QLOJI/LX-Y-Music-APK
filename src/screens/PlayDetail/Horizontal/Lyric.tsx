@@ -1000,8 +1000,8 @@ export default () => {
     // 进入/切歌：立即无动画定位到【引擎当前高亮行】，让歌词与封面同步出现，
     // 避免“从顶部慢慢滚到中间”造成的加载慢观感（对齐竖屏实现）。
     handleScrollToActiveRef.current(Math.max(0, latestLineRef.current), true)
-    // 首跳已落地：放行首帧显形（见 initialPositioned 注释）。
-    markInitialPositioned()
+    // 等原生滚动落定一帧再显形：避免「显形瞬间仍停在顶部、随后才居中」的可见跳动。
+    requestAnimationFrame(() => { markInitialPositioned() })
     // 布局（spaceComponent / 行高）可能尚未完成，150ms 后再次精确回正确保高亮行居中。
     scheduleRecentreRef.current()
   }, [markInitialPositioned])

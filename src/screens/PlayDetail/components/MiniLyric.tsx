@@ -900,13 +900,6 @@ const MiniLyric = ({ onPress, style, maxHeight, bleedH = 0, visible = true }: Mi
   //（转屏、行数定档变化这类整体几何变化），换行引起的行高变化交给 followActiveLine 的滑行动画；
   // 手动定位期间一律不抢滚动（与 resetScroll 同一条纪律）。
   const sizeHandledHeightRef = useRef(containerHeight)
-  const handleContentSizeChange = useCallback(() => {
-    if (sizeHandledHeightRef.current === containerHeight) return
-    sizeHandledHeightRef.current = containerHeight
-    if (isPauseScrollRef.current) return
-    cancelScroll()
-    listRef.current?.scrollToOffset({ offset: getScrollOffset(activeLineRef.current), animated: false })
-  }, [containerHeight, getScrollOffset, cancelScroll])
 
   // 【用户第 60 轮】首帧对齐（与进度条同步）：resetScroll 在挂载那一帧可能早于列表量出
   // 内容尺寸，scrollToOffset 被钳回 0 —— 小歌词停在第 1 行，进度却早就不是 0:00；
@@ -914,6 +907,53 @@ const MiniLyric = ({ onPress, style, maxHeight, bleedH = 0, visible = true }: Mi
   // 再补一次无动画对齐（rAF 让原生滚动的 contentSize 先落地）。
   const getScrollOffsetRef = useRef(getScrollOffset)
   getScrollOffsetRef.current = getScrollOffset
+
+  // ---- 首屏定位门控（与竖屏大歌词同款）：首跳定位落地前先隐藏小歌词 ----
+  // 此前 MiniLyric 没有门控，且「挂载时已有歌词」时所有纠偏被跳过（hadLyricsAtMount 分支），
+  // 一旦 contentOffset 被原生钳到 0，小歌词就停在第 1 行、随后才动画跳到当前行
+  // （用户报的「歌词从第一行跳到当前位置」）。现在：首帧隐藏，定位确认后再显形。
+  const lyricLinesRef = useRef(lyricLines)
+  lyricLinesRef.current = lyricLines
+  const [positioned, setPositioned] = useState(false)
+  const positionedRef = useRef(false)
+  const positionToCurrentLine = useCallback(() => {
+    let target = activeLineRef.current
+    if (target <= 0) {
+      // 引擎行可能滞后/为 0（冷启动/刚重锚）：按进度条时间换算兜底行
+      const sec = playerState.progress.nowPlayTime
+      const lines = lyricLinesRef.current
+      if (Number.isFinite(sec) && sec > 0 && lines.length) {
+        const i = findLineIndexByTime(lines, sec * 1000)
+        if (i >= 0) target = i
+      }
+    }
+    listRef.current?.scrollToOffset({ offset: getScrollOffsetRef.current(Math.max(0, target)), animated: false })
+    if (!positionedRef.current) {
+      positionedRef.current = true
+      setPositioned(true)
+    }
+  }, [])
+  const handleContentSizeChange = useCallback(() => {
+    // 首次拿到内容尺寸：**无条件**定位到当前行并显形（不依赖 containerHeight 是否变化，
+    // 否则「无翻译行」时 containerHeight 恒定 → 旧逻辑早退 → 小歌词停在第 1 行、随后才跳）。
+    if (!positionedRef.current && lyricLinesRef.current.length > 0) positionToCurrentLine()
+    if (sizeHandledHeightRef.current === containerHeight) return
+    sizeHandledHeightRef.current = containerHeight
+    if (isPauseScrollRef.current) return
+    cancelScroll()
+    listRef.current?.scrollToOffset({ offset: getScrollOffset(activeLineRef.current), animated: false })
+  }, [containerHeight, getScrollOffset, cancelScroll, positionToCurrentLine])
+  // 兜底显形：歌词异步到达 / onContentSizeChange 未触发时，下一帧也定位+显形；空歌词直接放行。
+  useEffect(() => {
+    if (positionedRef.current) return
+    if (!lyricLines.length) {
+      positionedRef.current = true
+      setPositioned(true)
+      return
+    }
+    const raf = requestAnimationFrame(() => { positionToCurrentLine() })
+    return () => cancelAnimationFrame(raf)
+  }, [lyricLines, positionToCurrentLine])
   // 首帧定位：播放中直接取引擎行（进度条是 1Hz，可能落后一行，先按进度条定位会在
   // 下一帧被 useLayoutEffect 拉回引擎行，表现为进详情页时小歌词「闪一下」）；
   // 暂停态才用进度条换算。挂载时直接给 FlatList 居中的初始 contentOffset。
@@ -1196,7 +1236,8 @@ const MiniLyric = ({ onPress, style, maxHeight, bleedH = 0, visible = true }: Mi
         // 首帧就停在当前播放行（居中）：进入详情页时不会先露开头再跳。
         // 用精确 contentOffset（initialScrollIndex 只能把行顶到顶部，不是居中位）。
         contentOffset={initialContentOffset}
-        style={styles.list}
+        // 首屏定位落地前隐藏（opacity 0），定位确认后显形：不再先露第一行再跳到当前行。
+        style={[styles.list, { opacity: positioned ? 1 : 0 }]}
         // 【第 175 轮】量一次列表宽度：缩放锚点补偿按「文本可用宽度」算。
         onLayout={({ nativeEvent }) => {
           const w = Math.round(nativeEvent.layout.width)

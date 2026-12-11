@@ -241,7 +241,14 @@ const VerticalPager = forwardRef<VerticalPagerHandle, Props>((props, ref) => {
             </View>
           ))}
         </ScrollView>
-      ) : null}
+      ) : (
+        // 首帧尺寸尚未测量（size={0,0}）时，先渲染当前页（通常封面页）的静态占位：
+        // 消除「进播放详情页空一帧」的闪烁；尺寸就绪后无缝切到可横滑的 ScrollView
+        // （同一页内容，flex 撑满实际高度，几乎无位移）。
+        <View style={{ flex: 1, width: '100%', overflow: 'hidden' }}>
+          {pages[currentIndexRef.current] ?? null}
+        </View>
+      )}
     </View>
   )
 })
