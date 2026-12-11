@@ -18,6 +18,7 @@ import { useStatusbarHeight } from '@/store/common/hook'
 import { createStyle, toast } from '@/utils/tools'
 import { designRadius, designSpacing, designTypography, pageTitleGap, pageTitleLineHeight } from '@/theme/DesignTokens'
 import PageTopInset from '@/components/common/PageTopInset'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import SwipeBackArea from '@/components/common/SwipeBackArea'
 
 type HistoryMusicInfo = LX.Music.MusicInfoOnline & {
@@ -105,6 +106,7 @@ export default memo(() => {
   const [availableDays, setAvailableDays] = useState<Set<string>>(() => new Set())
   const playerMusicInfo = usePlayerMusicInfo()
   const theme = useTheme()
+  const hInset = usePageHorizontalInset()
   // 状态栏高度：列表关掉 iOS 自动安全区 inset 后，用它显式补出顶部间距。
   const statusBarHeight = useStatusbarHeight()
   const buttonOpacity = useSettingValue('theme.buttonOpacity')
@@ -283,12 +285,12 @@ export default memo(() => {
     // 滚动范围恒从 0 开始，刷新前后位置固定。
     <View style={{ paddingTop: statusBarHeight }}>
       <PageTopInset />
-      <View style={styles.pageTitleRow}>
+      <View style={[styles.pageTitleRow, { paddingHorizontal: hInset }]}>
         <Text style={styles.pageTitleText} size={34} color={theme['c-font']}>
           {t('nav_play_history')}
         </Text>
       </View>
-      <View style={{ ...styles.header, borderBottomColor: theme['c-border-background'] }}>
+      <View style={{ ...styles.header, borderBottomColor: theme['c-border-background'], paddingHorizontal: hInset }}>
         <TouchableOpacity
           style={{
             ...styles.iconBtn,

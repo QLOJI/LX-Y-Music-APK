@@ -6,6 +6,7 @@ import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import ActiveListName, { type ActiveListNameType } from './ActiveListName'
 import Text from '@/components/common/Text'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { designSpacing, pageTitleLineHeight } from '@/theme/DesignTokens'
 
 export interface HeaderBarType {
@@ -18,6 +19,7 @@ export default forwardRef<HeaderBarType>((_props, ref) => {
   const activeListNameRef = useRef<ActiveListNameType>(null)
   const theme = useTheme()
   const t = useI18n()
+  const hInset = usePageHorizontalInset()
 
   useImperativeHandle(
     ref,
@@ -30,7 +32,7 @@ export default forwardRef<HeaderBarType>((_props, ref) => {
   )
 
   return (
-    <View style={styles.titleRow}>
+    <View style={[styles.titleRow, { paddingHorizontal: hInset }]}>
       <Text style={styles.title} size={34} color={theme['c-font']}>{t('nav_top')}</Text>
       <ActiveListName ref={activeListNameRef} />
     </View>
