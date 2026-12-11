@@ -37,6 +37,12 @@ export interface ListProps {
   onRefresh: () => void
   onLoadMore: () => void
   onOpenDetail: (item: ListInfoItem, index: number) => void
+  /**
+   * 页头上方的状态栏占位高度。歌单页自己的页头不含状态栏，用 statusBarHeight 兜（默认）；
+   * 搜索页复用本列表时，搜索页头（HeaderBar）已自带状态栏高度的顶部间距，这里必须传 0，
+   * 否则「歌单」结果态会比「歌曲/歌手/专辑」多顶一段、整排类型按钮下沉。
+   */
+  headerTopInset?: number
 }
 export type Status = 'loading' | 'refreshing' | 'end' | 'error' | 'idle' | 'empty'
 
@@ -45,7 +51,7 @@ export interface ListType {
   setStatus: (val: Status) => void
 }
 
-export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore, onOpenDetail }, ref) => {
+export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore, onOpenDetail, headerTopInset }, ref) => {
   const flatListRef = useRef<FlatList>(null)
   const [currentList, setList] = useState<ListInfoItem[]>([])
   const [showSource, setShowSource] = useState(false)
@@ -232,7 +238,7 @@ export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore,
         // initialNumToRender={12}
         renderItem={renderItem}
         ListHeaderComponent={(
-          <View style={{ paddingTop: statusBarHeight }}>
+          <View style={{ paddingTop: headerTopInset ?? statusBarHeight }}>
             {header}
           </View>
         )}

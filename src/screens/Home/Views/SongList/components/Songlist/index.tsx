@@ -7,13 +7,15 @@ export interface SonglistProps {
   onRefresh: ListProps['onRefresh']
   onLoadMore: ListProps['onLoadMore']
   onOpenDetail: (item: ListInfoItem, index: number) => void
+  /** 页头上方状态栏占位（搜索页复用本列表时传 0，理由见 List.tsx 的 headerTopInset） */
+  headerTopInset?: number
 }
 export interface SonglistType {
   setList: (list: ListInfoItem[], showSource?: boolean) => void
   setStatus: (val: Status) => void
 }
 
-export default forwardRef<SonglistType, SonglistProps>(({ header, onRefresh, onLoadMore, onOpenDetail }, ref) => {
+export default forwardRef<SonglistType, SonglistProps>(({ header, onRefresh, onLoadMore, onOpenDetail, headerTopInset }, ref) => {
   const listRef = useRef<ListType>(null)
 
   useImperativeHandle(ref, () => ({
@@ -32,6 +34,7 @@ export default forwardRef<SonglistType, SonglistProps>(({ header, onRefresh, onL
       onRefresh={onRefresh}
       onLoadMore={onLoadMore}
       onOpenDetail={onOpenDetail}
+      headerTopInset={headerTopInset}
     />
   )
 })

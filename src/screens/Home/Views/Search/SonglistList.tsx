@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, type ReactElement } from 'react'
+import { Platform } from 'react-native'
 
 import { search } from '@/core/search/songlist'
 import Songlist, {
@@ -107,5 +108,9 @@ export default forwardRef<MusicListType, SonglistListProps>(({ header, onOpenDet
       })
   }
 
-  return <Songlist ref={listRef} header={header} onRefresh={handleRefresh} onLoadMore={handleLoadMore} onOpenDetail={onOpenDetail} />
+  // headerTopInset：安卓端搜索页头（HeaderBar）已通过 containerPaddingTop 自带状态栏高度，
+  // 本列表用 contentInsetAdjustmentBehavior='never' 再不额外补 → 传 0，与「歌曲/歌手/专辑」
+  // 结果列表对齐（否则「歌单」态会多顶一段、类型按钮组下沉）。iOS 端其它结果列表靠自动安全区
+  // inset 顶出状态栏高度、本列表是 never，需保留默认 statusBarHeight 补偿 → 传 undefined。
+  return <Songlist ref={listRef} header={header} onRefresh={handleRefresh} onLoadMore={handleLoadMore} onOpenDetail={onOpenDetail} headerTopInset={Platform.OS === 'android' ? 0 : undefined} />
 })
