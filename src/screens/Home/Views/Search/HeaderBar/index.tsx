@@ -202,7 +202,8 @@ const styles = createStyle({
   openHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: designSpacing.lg,
+    // 水平留白由容器（paddingHorizontal: usePageHorizontalInset = 5%）统一提供，
+    // 这里不再叠加 lg，否则搜索框左右 = 5% + 24 双份、对不齐。
     // 搜索框行 → 「搜索平台」标题行的间距（controlGap，与下方各行间距同值）。
     // 必须挂在**行**上而不是搜索框上：挂在搜索框上时本行高度会变成 48 + controlGap，
     // 「取消」文字按整行垂直居中就会比搜索框中心低半个 controlGap（用户第 11 轮
@@ -230,7 +231,7 @@ const styles = createStyle({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: designSpacing.lg,
+    // 水平留白由容器 5% 统一提供，此处不叠加 lg。
     // 与上方搜索框行的间距由 searchBar.marginBottom（controlGap）承担，这里不再叠加
     // marginTop：旧写法 xs(8) + sm(12) = 20pt，比同页其它行距（12）明显更远。
   },
@@ -239,7 +240,7 @@ const styles = createStyle({
     flexShrink: 0,
   },
   platformContent: {
-    paddingHorizontal: designSpacing.lg,
+    // 左右留白由容器 5% 统一提供（ScrollView 已被容器内缩），内容只需 0 起点即可对齐。
     // 平台胶囊行的上/下留白：controlGap，同时充当「标题行 → 胶囊行」与
     // 「胶囊行 → 类型按钮行」两处间距（下方 typeRow 已不再额外加 marginBottom）。
     paddingVertical: controlGap,
