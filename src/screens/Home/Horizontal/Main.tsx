@@ -28,6 +28,9 @@ const FULLWIDTH_LANDSCAPE_IDS = new Set([
   // 推荐页与歌单页同为网格页，铺满右栏（100%）后左右基准与歌单一致；
   // 不再用 LandscapeCentered 的固定 maxWidth 居中（写死 px 在不同分辨率下会横向错位）。
   'nav_discovery',
+  // 播放历史铺满右栏（100%）：横屏下此前被 LandscapeCentered 居中限宽、整页偏窄，
+  // 内层 4% 留白因此对不齐；加入全宽集合后与其它主页一致。
+  'nav_play_history',
   'nav_top',
   'nav_setting',
   'nav_subscribed_albums',
