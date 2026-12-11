@@ -2,7 +2,7 @@
 import { View, StyleSheet, Animated } from 'react-native'
 import { useTheme } from '@/store/theme/hook'
 import ImageBackground from '@/components/common/ImageBackground'
-import { useMemo, useEffect, useRef, useState } from 'react'
+import { useMemo, useEffect, useRef } from 'react'
 import { defaultHeaders } from './common/Image'
 import SizeView from './SizeView'
 import { useBgPic } from '@/store/common/hook'
@@ -72,15 +72,9 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
   // 否则会白白空一帧正文，正是「点迷你播放器进入播放详情页闪一下空白」的主因
   // （Home 与详情页共用同一张背景，缓存命中是常态，此时根本不需要延后）。
   // SizeView 不受影响（它在 contentComponent 之外），窗口尺寸仍在首帧完成测量。
-  const [contentReady, setContentReady] = useState(!shouldFade)
-  useEffect(() => {
-    if (!shouldFade) {
-      setContentReady(true)
-      return
-    }
-    const raf = requestAnimationFrame(() => { setContentReady(true) })
-    return () => { cancelAnimationFrame(raf) }
-  }, [shouldFade])
+  // 正文**首帧立即渲染**（不再延后一帧）：背景层是独立的绝对层，在内容后面淡入，
+  // 内容永远先画出来 —— 彻底消除「点迷你播放器进播放详情页空一帧正文」的闪白/闪屏。
+  // 原先为让背景解码/模糊先开始而把 children 延后一帧挂载，但那一帧正文全空才是闪烁主因。
 
   const contentComponent = useMemo(() => {
     return (
@@ -146,11 +140,11 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
             // 独立负责（designMotion.quick），内容层随转场直接呈现。
           ]}
         >
-          {contentReady ? children : null}
+          {children}
         </Animated.View>
       </View>
     )
-  }, [children, contentReady, pic, blurredPicUri, handleBlurredPicError, theme, BLUR_RADIUS, picOpacity, shouldFade, bgOpacity, bgLayerColor])
+  }, [children, pic, blurredPicUri, handleBlurredPicError, theme, BLUR_RADIUS, picOpacity, shouldFade, bgOpacity, bgLayerColor])
 
   return (
     <>

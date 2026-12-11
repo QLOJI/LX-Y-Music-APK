@@ -50,24 +50,20 @@ const TogglePlayBtn = () => {
   const isPlay = useIsPlay()
   const theme = useTheme()
   const buttonOpacity = useSettingValue('theme.buttonOpacity')
-  const buttonRadius = useButtonRadius()
 
   return (
     <TouchableOpacity
       // 播放/暂停键＝「收藏歌单」按钮同一套配色（2026-10-01 需求）：
       //   底色 淡灰 c-primary-background、图标 c-primary-font（= 收藏歌单的文字色）。
-      // 原先这里是「主色实底 + 纯白图标」，是全应用唯一一颗实心主色圆形功能键。
       //
-      // 底色随「按钮透明度」淡出（与收藏歌单 / 返回 / 播放全部同口径）：旧实现**刻意不接**
-      // 该设置，理由是白图标离开实心底就看不见；现在图标是 c-primary-font（浅色主题下是
-      // 深主色）压在透明底上依然可辨，那条例外已不成立，再保留就成了「同一屏里只有它
-      // 不跟随设置」。只改颜色 alpha，不用容器 opacity（会把图标一起变淡）。
-      // 热区为 cotrolBtn 的 40×40（静态圆角 999 = 圆钮），行内覆盖按 40 换算
+      // 底色随「按钮透明度」淡出：只改颜色 alpha，不用容器 opacity（会把图标一起变淡）。
+      // 形状固定为正圆（styles.playButton 的 borderRadius:999，RN 会夹到 min(宽,高)/2）：
+      // 此前用行内 borderRadius: buttonRadius(40) 覆盖，而「按钮圆角」默认 0 ⇒ 播放键被压成
+      // **方形**（用户报的「播放/暂停按钮是方形的，改成圆形」）。播放键是标志性圆钮，不跟随该设置。
       style={{
         ...styles.cotrolBtn,
         ...styles.playButton,
         backgroundColor: applyOpacity(theme['c-primary-background'], buttonOpacity),
-        borderRadius: buttonRadius(40),
       }}
       activeOpacity={0.5}
       onPress={togglePlay}
