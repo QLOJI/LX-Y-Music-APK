@@ -4,6 +4,7 @@ import { View } from 'react-native'
 import { useTheme } from '@/store/theme/hook'
 import { useStatusbarHeight } from '@/store/common/hook'
 import { createStyle } from '@/utils/tools'
+import { usePageHorizontalInset } from '@/utils/pageInset'
 import { designSpacing, pageTitleGap, pageTitleLineHeight } from '@/theme/DesignTokens'
 import Text from './Text'
 
@@ -24,9 +25,11 @@ const PageHeader = memo(({ title }: PageHeaderProps) => {
     () => Math.max(designSpacing.sm, statusBarHeight - designSpacing.md),
     [statusBarHeight],
   )
+  // 左右留白统一为「屏宽 6%」（行内覆盖 createStyle 里固化的 lg）。
+  const hInset = usePageHorizontalInset()
 
   return (
-    <View style={[styles.container, { paddingTop }]}>
+    <View style={[styles.container, { paddingTop, paddingHorizontal: hInset }]}>
       <Text style={styles.title} size={34} color={theme['c-font']}>
         {title}
       </Text>
