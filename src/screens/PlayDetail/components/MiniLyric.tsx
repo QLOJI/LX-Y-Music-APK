@@ -161,10 +161,14 @@ const MiniLyric = ({ onPress, style, maxHeight, bleedH = 0, visible = true }: Mi
       global.state_event.off('playProgressChanged', handleProgress)
     }
   }, [isPlay])
+  // 本次是否播放过：手动暂停时引擎行稳定 = 你正在看的那行，优先用它，逐字高亮不换行/消失；
+  // 从未播放就暂停（冷启动 / 进入详情页即暂停，引擎停在 0）才用进度条推导纠正。
+  const hasPlayedRef = useRef(false)
+  if (isPlay) hasPlayedRef.current = true
   const activeLine = useMemo(() => {
-    // 暂停态完全以进度条为准：引擎行会随「进入/返回详情页」的重锚而变化，
-    // 拿它当暂停行会让小歌词在转场里上下跳，而进度条在暂停时是稳定值。
     if (isPlay) return engineLine
+    // 播放过再暂停：优先引擎行（暂停时稳定），避免切到进度行导致当前行逐字高亮塌色/消失。
+    if (hasPlayedRef.current && engineLine >= 0) return engineLine
     if (!(pausedPosition > 0) || !lyricLines.length) return engineLine
     const fromProgress = findLineIndexByTime(lyricLines, pausedPosition * 1000)
     return fromProgress >= 0 ? fromProgress : engineLine

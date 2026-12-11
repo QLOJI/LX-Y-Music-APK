@@ -171,20 +171,15 @@ export default memo(({ componentId }: { componentId: string }) => {
     if (isAnimating.current || !allowSpin || isUnmounted.current) return
     isAnimating.current = true
     // 先确保在途动画已被取消（驱动只有「停/起」两态，不是把转速降为 0）。
-    spinValue.stopAnimation(() => {
+    // 用 stopAnimation 回调的「当前实际角度」(currentValue) 续转：无论从暂停 / 压栈页 /
+    // 切回，都从屏幕这一刻的角度继续**正向**转，绝不回退（此前 recorded/getSpinPhase 可能
+    // 落后于实际角度 → 恢复先反向跳一下再正转）。reanchor=false 自然续转仍从 0 接上。
+    spinValue.stopAnimation((currentValue) => {
       if (isUnmounted.current || !isAnimating.current) return
-      // reanchor=true（恢复驱动 / 首次驱动）：优先吃「离开视线前记下的相位」
-      //（resumePhaseRef，见 stopAnimation）—— 被压栈页盖住这条路径上，回来的第一帧
-      // 就是离开时的角度，不再按进页面期间前进的播放位置重锚（那会跳一下）；
-      // 没有记录（首次驱动 / 切歌 / 暂停恢复）时按已播进度重新起算，与历史口径一致。
-      // reanchor=false（25s 周期到点的自然续转）：从 0 接上（0°≡360°，无缝）——
-      // 接力点不重锚，避免进度更新的粒度在接力瞬间造成微小回跳。
-      const recorded = resumePhaseRef.current
       resumePhaseRef.current = null
-      // 【第 176 轮】首次起转从首帧角度接上（不重锚）；之后才按原有语义重锚/续转。
       const from = neverStartedRef.current
         ? initialPhaseRef.current
-        : (reanchor ? (recorded ?? getSpinPhase()) : 0)
+        : (reanchor ? currentValue : 0)
       neverStartedRef.current = false
       spinValue.setValue(from)
       // 相位锚点从这一帧起算：readSpinPhase 之后按「from + 已过时间/周期」推算

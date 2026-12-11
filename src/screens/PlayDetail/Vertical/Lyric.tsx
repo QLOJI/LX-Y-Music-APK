@@ -270,10 +270,16 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
   // 此前大歌词的初始 active 仍然直接用引擎行：引擎还停在 0 时，切页首帧先高亮第 0 行，
   // 激活后 activity effect 又把它改成当前行 —— 用户看到「闪一下开头 + 字体缩放动画」。
   // 这里让 line 在首次渲染时就是进度条对应的行，激活前后同值，不再重放缩放。
+  // 本次是否播放过（进入详情页后 isPlay 曾为 true）：决定暂停时用哪个行号。
+  // 用户手动暂停：引擎行稳定等于「你正在看的那一行」→ 用它，逐字高亮不会换行/塌色消失。
+  // 从未播放就暂停（冷启动 / 进入详情页即暂停，引擎停在 0）：才用进度条推导纠正。
+  const hasPlayedRef = useRef(false)
+  if (isPlay) hasPlayedRef.current = true
   const line = useMemo(() => {
-    // 暂停态完全以进度条为准：引擎行会随进入/返回详情页的重锚而变化，
-    // 拿它当暂停行会让大歌词跟着上下跳；进度条在暂停时是稳定值。
     if (isPlay) return engineLine
+    // 播放过再暂停：优先引擎行（暂停时它是稳定的），避免切到「进度条推导行」导致
+    // 当前行的逐字（卡拉OK）高亮被换到别的行、原行塌成灰色 → 看起来「逐字消失」。
+    if (hasPlayedRef.current && engineLine >= 0) return engineLine
     if (!(pausedPosition > 0) || !lyricLines.length) return engineLine
     const fromProgress = findLineIndexByTime(lyricLines, pausedPosition * 1000)
     return fromProgress >= 0 ? fromProgress : engineLine
