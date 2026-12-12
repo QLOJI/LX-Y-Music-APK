@@ -306,7 +306,10 @@ export default () => {
   // 首屏定位门控（与竖屏 Lyric 同款）：列表在「首跳定位落地」之前先隐藏。
   // 横屏此前没有这道门控 → 首帧停在 offset 0（第一行居中）直接可见，随后 onContentSizeChange
   // 才瞬跳到当前行，用户看到的就是「歌词从第一行跳跃」。现在先隐藏、定位落地后再显形。
-  const [initialPositioned, setInitialPositioned] = useState(false)
+  // 【进入可见、不闪】初值 true：列表从第一帧就可见，不再靠"隐藏→显形"（那一下整列文字
+  // 突然出现=肉眼可见的闪）。进入时的定位用进度条对准当前行、且发生在推入转场的前几帧
+  // （歌词区还在屏幕右缘滑入），肉眼看不到从第一行的过渡。
+  const [initialPositioned, setInitialPositioned] = useState(true)
   const initialPositionedRef = useRef(false)
   const markInitialPositioned = useCallback(() => {
     if (initialPositionedRef.current) return
@@ -1094,39 +1097,8 @@ export default () => {
     [listHeight],
   )
 
-  // 占位显示的当前行：**优先进度条推导**。引擎行在进入详情页的瞬间可能还是 0（重锚窗口），
-  // 用它会让占位先画第一行、再切到当前行（看起来就是「从第一行跳」）。进度条进入时即准。
-  const placeholderLine = (() => {
-    const sec = playerState.progress.nowPlayTime
-    if (Number.isFinite(sec) && sec > 0 && lyricLines.length) {
-      const i = findLineIndexByTime(lyricLines, sec * 1000)
-      if (i >= 0) return i
-    }
-    return line
-  })()
-
   return (
     <View style={[styles.container, { paddingBottom: safeAreaBottom }]} {...panResponder.panHandlers}>
-      {/* 【进入即到位】首跳定位落地前，先用「当前行静态占位」把它居中画出来（复用同一行
-          渲染器 → 位置/样式/逐字都与列表一致），避免透明度门控期间那块「空白 + 闪一下」。
-          定位落地后 FlatList 显形、占位卸载，两者显示同一行同一位置 → 无缝衔接。 */}
-      {!initialPositioned && placeholderLine >= 0 && lyricLines[placeholderLine] ? (
-        <View
-          pointerEvents="none"
-          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, justifyContent: 'center', alignItems: 'center' }}
-        >
-          <LrcLine
-            line={lyricLines[placeholderLine]}
-            lineNum={placeholderLine}
-            activeLine={placeholderLine}
-            onLayout={() => {}}
-            onPress={() => {}}
-            wordsByIndex={wordsByIndex}
-            pageOnTop={true}
-            lineWidth={listWidth}
-          />
-        </View>
-      ) : null}
       <FlatList
         // key 随歌词内容变化：强制重新挂载，使 initialNumToRender（整首行数）在
         // “切歌 / 异步歌词到达”时也生效，首屏把每一行都渲染一次并完成实测（对齐竖屏）。
@@ -1134,8 +1106,10 @@ export default () => {
         data={lyricLines}
         renderItem={renderItem}
         keyExtractor={getkey}
-        // 首跳定位落地前隐藏（opacity 0），避免先露第一行再跳到当前行（见 initialPositioned 注释）。
-        style={[{ flex: 1 }, { opacity: initialPositioned ? 1 : 0 }]}
+        // 【不再靠透明度门控】整列从一开始就可见（opacity 恒 1）：隐藏→显形那一下整列突然
+        // 出现就是用户看到的"闪"。进入时的首跳用进度条对准当前行、且在推入转场前几帧完成，
+        // 歌词区此时还在屏幕右缘滑入 → 从第一行的过渡肉眼不可见。
+        style={{ flex: 1 }}
         ref={flatListRef}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={listPadding}
