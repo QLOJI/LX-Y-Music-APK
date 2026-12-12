@@ -18,7 +18,7 @@ import { getPosition } from '@/plugins/player'
 import { LyricScrollLayout } from '@/utils/lyricScroll'
 import { audioClock } from '@/core/player/audioClock'
 import { createStyle } from '@/utils/tools'
-import { scrollToRaf, scrollOffsetRaf } from '@/utils/scroll'
+import { scrollToRaf, scrollOffsetRafDynamic } from '@/utils/scroll'
 import { updateSetting } from '@/core/common'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
@@ -727,8 +727,12 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
       scrollCancelRef.current = null
     }
     const paddingV = pageHeightRef.current > 0 ? pageHeightRef.current * 0.5 : 0
-    const line = Math.max(0, Math.min(targetLine, lyricLines.length - 1))
-    const targetOffset = lyricScrollLayoutRef.current.getTargetOffsetPrecise(line, listHeight, lyricLines, 0.5, paddingV)
+    const clampLine = (n: number) => Math.max(0, Math.min(n, lyricLines.length - 1))
+    // **每帧**按「当前高亮行」重算终点：入场那一拍行高可能还在实测修正，播放行也可能刚好推进，
+    // 用固定终点会在暂停时停在旧位置（用户反馈“歌词没滚到当前行”）。这里让终点跟着高亮行走。
+    const getTargetOffset = () => lyricScrollLayoutRef.current.getTargetOffsetPrecise(
+      clampLine(lineRef.current.line), listHeight, lyricLines, 0.5, paddingV,
+    )
     // 先摆回第一行并显形：useLayoutEffect 调用时这发生在首帧绘制前，不会闪当前行。
     isPauseScrollRef.current = true
     try { flatListRef.current.scrollToOffset({ offset: 0, animated: false }) } catch { }
@@ -741,24 +745,25 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
     glideStartTsRef.current = -1
     lineChangeTsRef.current = -1
     glideStartedRef.current = true
-    lastContinuousIndexRef.current = line
-    lastScrolledLineRef.current = line
+    lastContinuousIndexRef.current = clampLine(targetLine)
+    lastScrolledLineRef.current = clampLine(targetLine)
     markInitialPositioned()
     requestAnimationFrame(() => {
-      const finish = () => {
+      const finish = (finalOffset: number) => {
         scrollCancelRef.current = null
-        smoothOffsetRef.current = targetOffset
-        lastWrittenOffsetRef.current = targetOffset
-        scrollYRef.current = targetOffset
+        smoothOffsetRef.current = finalOffset
+        lastWrittenOffsetRef.current = finalOffset
+        scrollYRef.current = finalOffset
         glideStartTsRef.current = -1
         lineChangeTsRef.current = -1
         glideStartedRef.current = true
-        lastContinuousIndexRef.current = line
+        lastContinuousIndexRef.current = clampLine(lineRef.current.line)
+        lastScrolledLineRef.current = clampLine(lineRef.current.line)
         // 上升结束：交还逐帧跟随循环（仅在仍处于歌词页时）。
         if (activeLiveRef.current) isPauseScrollRef.current = false
       }
-      // 从 0 起滑（不依赖 onScroll 快照，避免首帧 info 缺失/陈旧把起点算错）。
-      scrollCancelRef.current = scrollOffsetRaf(flatListRef.current, 0, targetOffset, LYRIC_ENTRY_GLIDE_MS, finish, easeInOutQuad)
+      // 从 0 起滑，扫过动画期间每帧都以最新高亮行为终点，结束精确落位。
+      scrollCancelRef.current = scrollOffsetRafDynamic(flatListRef.current, 0, getTargetOffset, LYRIC_ENTRY_GLIDE_MS, finish, easeInOutQuad)
     })
     return true
   }, [lyricLines, pagerHeight, markInitialPositioned])
@@ -1262,7 +1267,18 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
       wasPauseRef.current = true
       // 循环被整段停掉 = 用户「切走」了（暂停 / 被压栈页盖住），恢复首帧要瞬时到位
       resumeInstantRef.current = true
-      return
+      // 【2026-12-12 修复】循环停帧时若正处在一段换行滑动/停留的中途，列表会冻在旧位置，
+      // 高亮行不居中是必现的（用户反馈「当前行应保证在屏幕中间」）。停帧后补一次精确回正：
+      //   · 只在「真的暂停」时（playerState.isPlay=false）执行，被压栈盖住但还在播则不动；
+      //   · 用户手动拖动/定位（isPauseScrollRef=true）不打扰；
+      //   · 入场上升动画期间 isPauseScrollRef 也为 true，不会被这里打断。
+      const settleTimer = setTimeout(() => {
+        // 入场上升尚未播（entryRisePending）时交给它去居中，别在这里抢先。
+        if (playerState.isPlay || isPauseScrollRef.current || entryRisePendingRef.current) return
+        // force：瞬时精确居中，保证暂停那一刻就是正中（不留舒适区余量）。
+        handleScrollToActiveRef.current(lineRef.current.line, true)
+      }, 60)
+      return () => clearTimeout(settleTimer)
     }
     let rafId = 0
     // 循环存活标记：handleScrollToActive 的非强制分支据此决定「自己滚」还是「排给循环」
@@ -1349,6 +1365,15 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
     if (entryRisePendingRef.current && startEntryRise(immediateLine >= 0 ? immediateLine : 0)) {
       entryRisePendingRef.current = false
       positionedLineRef.current = immediateLine
+      // 上升动画的终点每帧跟着高亮行走，所以这里用音频真实位置校正一次行号即可
+      // （不用再强制定位，校正后 getTargetOffset 会自动把终点重定向到真实当前行）。
+      void getPosition().then((p) => {
+        if (p == null || !playerState.musicInfo.id) return
+        const pLine = getLineIndexForTime(p * 1000)
+        if (pLine >= 0 && pLine !== lineRef.current.line) {
+          try { lrcAnchorToTime(p * 1000, playerState.isPlay) } catch {}
+        }
+      })
       return
     }
 

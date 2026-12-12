@@ -23,10 +23,16 @@ export const easeInOutQuad = (p: number) =>
 export const LYRIC_ENTRY_GLIDE_MS = 300
 
 /**
- * 连续换行（diff==1）后的「停留」时长（REF isDelayScroll=true 的 setTimeout 600）。
- * 这段时间列表纹丝不动，到点才起滑；跳变 / seek 没有停留段。
+ * 连续换行（diff==1）后的「停留」时长。
+ *
+ * 【2026-12-12 修复】桌面 REF 默认 isDelayScroll=true 时是 600ms 停留 + 600ms 滑行，
+ * 但实测（真机反馈「歌词没滚到当前行」）：短句快歌在一段 600ms 停留里会连走好几行，
+ * 列表却纹丝不动，观感就是高亮行一直被"甩在下面"；暂停恰好落在停留/滑行里还会冻住。
+ * 所以这里取 **0**（对应 REF isDelayScroll=false 的「立即起滑」语义），滑行时长仍按
+ * 桌面的 600ms（LINE_CHANGE_GLIDE_MS）——响应立刻、滑动速度对齐桌面，两不误。
+ * 想恢复桌面的延迟滚动，把它改回 600 即可。
  */
-export const LINE_CHANGE_HOLD_MS = 600
+export const LINE_CHANGE_HOLD_MS = 0
 
 /**
  * 连续换行的滑行时长（REF `handleScrollLrc(600)`）。横竖屏两个大歌词共用。

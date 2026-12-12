@@ -21,7 +21,7 @@ import { COMPONENT_IDS } from '@/config/constant'
 import { AnimatedColorText } from '@/components/common/Text'
 import { setSpText } from '@/utils/pixelRatio'
 import settingState from '@/store/setting/state'
-import { scrollToRaf, scrollOffsetRaf } from '@/utils/scroll'
+import { scrollToRaf, scrollOffsetRafDynamic } from '@/utils/scroll'
 import { LyricScrollLayout } from '@/utils/lyricScroll'
 import { audioClock } from '@/core/player/audioClock'
 import KaraokeLyric from '@/screens/PlayDetail/components/KaraokeLyric'
@@ -349,8 +349,12 @@ export default () => {
       scrollCancelRef.current = null
     }
     const paddingV = listHeight * 0.5
-    const line = Math.max(0, Math.min(targetLine, lyricLines.length - 1))
-    const targetOffset = lyricScrollLayoutRef.current.getTargetOffsetPrecise(line, listHeight, lyricLines, 0.5, paddingV, 0, true, true)
+    const clampLine = (n: number) => Math.max(0, Math.min(n, lyricLines.length - 1))
+    // **每帧**按「当前高亮行」重算终点：暂停时没有逐帧跟随循环兜底，入场那一拍若用了滞后
+    // 的进度/目标，升完就会停在旧行（用户反馈“歌词没滚到当前行”）。
+    const getTargetOffset = () => lyricScrollLayoutRef.current.getTargetOffsetPrecise(
+      clampLine(lineRef.current.line), listHeight, lyricLines, 0.5, paddingV, 0, true, true,
+    )
     // 上升期间停掉逐帧跟随循环（isPauseScrollRef），并撤掉 force 门，避免它抢先写偏移。
     isPauseScrollRef.current = true
     forceScrollRef.current = false
@@ -366,22 +370,22 @@ export default () => {
     glideStartTsRef.current = -1
     lineChangeTsRef.current = -1
     glideStartedRef.current = true
-    lastContinuousIndexRef.current = line
+    lastContinuousIndexRef.current = clampLine(targetLine)
     markInitialPositioned()
     requestAnimationFrame(() => {
-      const finish = () => {
+      const finish = (finalOffset: number) => {
         scrollCancelRef.current = null
-        smoothOffsetRef.current = targetOffset
-        lastWrittenOffsetRef.current = targetOffset
+        smoothOffsetRef.current = finalOffset
+        lastWrittenOffsetRef.current = finalOffset
         glideStartTsRef.current = -1
         lineChangeTsRef.current = -1
         glideStartedRef.current = true
-        lastContinuousIndexRef.current = line
+        lastContinuousIndexRef.current = clampLine(lineRef.current.line)
         // 上升结束：交还逐帧跟随循环。
         isPauseScrollRef.current = false
       }
-      // 从 0 起滑（不依赖 onScroll 快照）。
-      scrollCancelRef.current = scrollOffsetRaf(flatListRef.current, 0, targetOffset, LYRIC_ENTRY_GLIDE_MS, finish, easeInOutQuad)
+      // 从 0 起滑，每帧以最新高亮行为终点，结束精确落位。
+      scrollCancelRef.current = scrollOffsetRafDynamic(flatListRef.current, 0, getTargetOffset, LYRIC_ENTRY_GLIDE_MS, finish, easeInOutQuad)
     })
     return true
   }, [lyricLines, markInitialPositioned])
@@ -956,7 +960,17 @@ export default () => {
       wasPauseRef.current = true
       // 循环被整段停掉 = 用户「切走」了（暂停 / 被压栈页盖住），恢复首帧要瞬时到位
       resumeInstantRef.current = true
-      return
+      // 【2026-12-12 修复】停帧时若正处在一段换行滑动/停留的中途，列表会冻在旧位置，
+      // 高亮行不居中是必现的（用户反馈「当前行应保证在屏幕中间」）。停帧后补一次精确回正：
+      //   · 只在「真的暂停」时执行，被压栈盖住但还在播则不动；
+      //   · 用户手动拖动/定位（isPauseScrollRef=true）不打扰；
+      //   · 入场上升动画期间 isPauseScrollRef 也为 true，不会被这里打断。
+      const settleTimer = setTimeout(() => {
+        // 入场上升尚未播（entryRisePending）时交给它去居中，别在这里抢先。
+        if (playerState.isPlay || isPauseScrollRef.current || entryRisePendingRef.current) return
+        handleScrollToActiveRef.current(lineRef.current.line, true)
+      }, 60)
+      return () => clearTimeout(settleTimer)
     }
     let rafId = 0
     isScrollLoopRunningRef.current = true
