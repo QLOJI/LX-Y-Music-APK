@@ -2,29 +2,48 @@
 //
 // 播放详情页（大歌词 / 小歌词 / 手动定位浮层）动效时长的**单一来源**。
 // 新增歌词相关动画请引用本文件，不要再内联数字。
+//
+// 【本轮口径】完全对齐参考工程 lx-music-desktop-2.12.7：
+//   · 进入播放详情页 / 歌词页：列表从第一行起，easeInOutQuad **300ms** 滑到当前行（上升动画）。
+//   · 播放中连续换行（diff==1）：默认 isDelayScroll=true —— 先停留 **600ms**，再 **600ms** 滑到新行。
+//   · 跳变 / seek / 首次定位：立即 **300ms** 滑到目标行。
+//   参考实现见 REF src/renderer/utils/compositions/useLyric.js（scrollLine / handleScrollLrc）
+//   与 REF src/common/utils/renderer.ts（easeInOutQuad）。
 
 import { designMotion } from '@/theme/DesignTokens'
 
-/** 歌词换行时，当前行滑到居中位置的时长（大歌词与小歌词同值）。 */
-export const LINE_CHANGE_GLIDE_MS = designMotion.quick
+/** 曲线：与 REF `src/common/utils/renderer.ts` 的 easeInOutQuad 完全同一条（p∈[0,1]）。 */
+export const easeInOutQuad = (p: number) =>
+  p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2
 
 /**
- * 连续换行（diff==1）后、起滑之前的「停留」时长（大歌词竖/横屏共用）。
- * 换行的「响应」延迟就是这个窗口本身：窗口内列表纹丝不动，到点才起滑
- * （见 Vertical/Lyric.tsx 的 holdElapsed 分支）。小歌词换行跟随没有停留段，不受本值影响。
- *
- * REF 600 → 第 30 轮 200 → 第 73 轮 100 → 第 76 轮 60 → 第 81 轮 0（**抽动，已回退**）→
- *【第 82 轮】**40**：第 81 轮归零后用户报「大歌词换行动画换行时会上下抽动」，并且「大小歌词切换
- * 不一致」—— 这个窗口同时是「让换行后的布局与起滑基准落定一拍」的时间，归零 = 起滑读到的还是
- * 换行前那一拍的量，于是抽一下。40ms ≈ 2.4 帧：止住抽动，又远比 REF 的 600 / 第 73 轮的 100 快。
+ * 进入歌词页的「上升动画」时长：REF 挂载歌词面板后 `handleScrollLrc()` 默认 300ms，
+ * 列表从第一行（scrollTop 0）缓动到当前行。本工程竖屏 / 横屏大歌词共用。
  */
-export const LINE_CHANGE_HOLD_MS = 40
+export const LYRIC_ENTRY_GLIDE_MS = 300
 
-/** 手动拖动歌词结束、停手多久后自动回位并隐藏定位浮层。用户要求「未滑动响应时间缩短一半」，故由 3000 改为 1500。 */
+/**
+ * 连续换行（diff==1）后的「停留」时长（REF isDelayScroll=true 的 setTimeout 600）。
+ * 这段时间列表纹丝不动，到点才起滑；跳变 / seek 没有停留段。
+ */
+export const LINE_CHANGE_HOLD_MS = 600
+
+/**
+ * 连续换行的滑行时长（REF `handleScrollLrc(600)`）。横竖屏两个大歌词共用。
+ * 注意：手动停手回位仍用 RETURN_TO_ACTIVE_MS，不跟换行同速。
+ */
+export const LINE_CHANGE_GLIDE_MS = 600
+
+/**
+ * 非连续跳变（seek / 恢复首帧未知态 / 跳转）的滑行时长：REF `handleScrollLrc()` 默认 300ms。
+ */
+export const LINE_CHANGE_JUMP_MS = 300
+
+/** 手动拖动歌词结束、停手多久后自动回位并隐藏定位浮层。 */
 export const IDLE_RETURN_MS = 1500
 
 /**
- * 【第 55 轮第 1 条】大歌词「双击跳转播放」的判定窗口（ms）。
+ * 大歌词「双击跳转播放」的判定窗口（ms）。
  *
  * 用户报「单击歌词就跳转播放」是误触来源，要求取消单击跳转：要么只留浮层右侧的播放三角，
  * 要么改成双击才跳。定案是**双击**（三角按钮保留原样，两条路都在）。
@@ -33,8 +52,7 @@ export const IDLE_RETURN_MS = 1500
  *
  * 这不是动画时长，但和上面几个常量一样是「歌词交互的全局单一来源」：
  * 竖屏 / 横屏两个大歌词共用本值，改一处两边同步（同 RETURN_TO_ACTIVE_MS 的口径）。
- * 小歌词（MiniLyric）**不参与**：它的单击是「切到歌词页」，要加双击就得给单击加 300ms
- * 延迟，用户明确说只改大歌词。
+ * 小歌词（MiniLyric）**不参与**：它的单击是「切到歌词页」。
  */
 export const LYRIC_DOUBLE_TAP_MS = 300
 
@@ -42,12 +60,8 @@ export const LYRIC_DOUBLE_TAP_MS = 300
 export const OVERLAY_FADE_MS = designMotion.quick
 
 /**
- * 大歌词换行滑动 / 「回位到正在播放的那一行」的时长 —— 大歌词与小歌词**同源同值**
- * （两边曲线同为 easeInOutQuad，时长相同即完全同速；小歌词若按距离取值就会「窜得快」）。
- *
- * 【第 76 轮】600 → 400：用户「歌词换行动画速度再快点，之前提过速，但是还是有点慢」。
- * 这一档就是换行动画里那段滑动的时长（停留那一段另见 LINE_CHANGE_HOLD_MS），
- * 同源口径不变 —— 提速后小歌词回位跟着一起变快，两边仍同速。
+ * 手动停手回位 / 小歌词跟随的时长（与换行滑行分开：换行走 LINE_CHANGE_GLIDE_MS）。
+ * 保留原 400：这属于拖动后的回位，不是桌面换行节奏，用户未要求改动。
  */
 export const RETURN_TO_ACTIVE_MS = 400
 
@@ -59,15 +73,13 @@ export const RETURN_TO_ACTIVE_MS = 400
 export const LINE_ZOOM_MS = 260
 
 /**
- * 换行滑动 / 回位共用的缓动：easeInOutSine。
- * 比原先的 easeInOutQuad 起步和收尾更柔（中段最大速度 1.57 对 2.0），
- * 时长不变，所以不会整体变慢，只是「起/停」不再有一下顿挫。
+ * 手动回位 / 小歌词跟随的缓动：easeInOutSine（起停柔）。
+ * 换行滑行改用 easeInOutQuad（见上），与本曲线并存、互不影响。
  */
 export const easeInOutSine = (p: number) => 0.5 - 0.5 * Math.cos(Math.PI * p)
 
 /**
  * 自动回位动画的时长：随距离线性增长并夹在 [120, 300] 内，远距离不会拖沓。
- *
  * 注意：**竖屏大歌词与小歌词的回位不用它**（两者必须同速，见 RETURN_TO_ACTIVE_MS）；
  * 目前只有横屏大歌词的回位/跟随在用，别拿它去改小歌词。
  */

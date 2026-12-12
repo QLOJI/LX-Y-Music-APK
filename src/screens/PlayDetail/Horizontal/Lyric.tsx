@@ -21,7 +21,7 @@ import { COMPONENT_IDS } from '@/config/constant'
 import { AnimatedColorText } from '@/components/common/Text'
 import { setSpText } from '@/utils/pixelRatio'
 import settingState from '@/store/setting/state'
-import { scrollToRaf } from '@/utils/scroll'
+import { scrollToRaf, scrollOffsetRaf } from '@/utils/scroll'
 import { LyricScrollLayout } from '@/utils/lyricScroll'
 import { audioClock } from '@/core/player/audioClock'
 import KaraokeLyric from '@/screens/PlayDetail/components/KaraokeLyric'
@@ -29,7 +29,19 @@ import PlayLine, { type PlayLineType } from '@/screens/PlayDetail/components/Pla
 // 播放页动效时长的统一来源（数值与背景见 lyricAnimation.ts）；大歌词的「换行停留 /
 // 换行滑动」两个时长也在那里（LINE_CHANGE_HOLD_MS / RETURN_TO_ACTIVE_MS），
 // 横竖屏与小歌词回位同源，本文件不再保留本地魔数。
-import { IDLE_RETURN_MS, LINE_CHANGE_HOLD_MS, LYRIC_DOUBLE_TAP_MS, LINE_ZOOM_MS, OVERLAY_FADE_MS, RETURN_TO_ACTIVE_MS, easeInOutSine } from '@/screens/PlayDetail/lyricAnimation'
+import {
+  IDLE_RETURN_MS,
+  LINE_CHANGE_HOLD_MS,
+  LINE_CHANGE_GLIDE_MS,
+  LINE_CHANGE_JUMP_MS,
+  LYRIC_ENTRY_GLIDE_MS,
+  LYRIC_DOUBLE_TAP_MS,
+  LINE_ZOOM_MS,
+  OVERLAY_FADE_MS,
+  RETURN_TO_ACTIVE_MS,
+  easeInOutQuad,
+  easeInOutSine,
+} from '@/screens/PlayDetail/lyricAnimation'
 
 type FlatListType = FlatListProps<Line>
 
@@ -273,19 +285,17 @@ export default () => {
   const glideFromRef = useRef(0)
   const glideToRef = useRef(0)
   const glideStartTsRef = useRef(-1)
-  // 换行节奏对齐 REF 参考工程（需求 #1「换行动画顺滑不生硬」，与竖屏同一套参数）：
-  //   REF 是「连续换行（diff==1）后先停留，再用固定时长滑到新行」——
-  //   停留见 REF Horizontal/Lyric.tsx:244-258（diff==1 时 setTimeout 后才 handleScrollToActive），
-  //   滑动见 REF Horizontal/Lyric.tsx:146（scrollTo(..., 600)）；非连续跳变则立即定位。
-  // 【第 30 轮】停留时长从 REF 的 600ms 收到 lyricAnimation 的 LINE_CHANGE_HOLD_MS
-  //   （designMotion.quick，200）——用户报「逐词加载完到下一行，换行动画有很大延迟」，
-  //   延迟就是这段干等；滑动时长不动，仍是下面的 RETURN_TO_ACTIVE_MS，横竖屏同源。
+  // 换行节奏对齐 REF 参考工程（lx-music-desktop-2.12.7，与竖屏同一套参数）：
+  //   连续换行（diff==1）→ 停留 600ms（LINE_CHANGE_HOLD_MS）再 600ms 滑行（LINE_CHANGE_GLIDE_MS）；
+  //   非连续跳变 / seek → 立即 300ms（LINE_CHANGE_JUMP_MS）。曲线 easeInOutQuad。
   // ⚠️ 停留窗口锚定在【一串连续换行的第一行】，不是锚定最后一次换行：
   //   串内后续换行只更新滑动目标、绝不重置 lineChangeTsRef。否则行间隔小的快歌里
-  //   窗口会被每次换行续命、列表长时间不动（比原缺陷更糟）。REF 同样是「首个停留窗口到点
-  //   即起滑，后续换行只改目标」，因此不会冻住。「新的一串」判据：距锚点已超过
-  //   停留+滑动（即上一轮整周期已走完）。
-  const LINE_CHANGE_GLIDE_REF_MS = RETURN_TO_ACTIVE_MS
+  //   窗口会被每次换行续命、列表长时间不动。「新的一串」判据：距锚点已超过
+  //   停留+滑行（即上一轮整周期已走完）。
+  // glideDurationRef：本次滑动的时长（连续 600 / 跳变 300）。起滑时写入，滑动中只读。
+  const glideDurationRef = useRef(LINE_CHANGE_GLIDE_MS)
+  // 「进入歌词页的上升动画」是否还没播：每次进入播放详情页（组件重挂）/ 换歌时置真。
+  const entryRisePendingRef = useRef(true)
   // lineChangeTsRef：当前这串连续换行的停留锚点（< 0 = 不在串内，直接平滑跟随）。
   const lineChangeTsRef = useRef(-1)
   // glideStartedRef：本串是否已经起过滑（防止停留到点后每帧重复起滑；新的一串开始时复位；
@@ -323,6 +333,58 @@ export default () => {
   }, [])
   // 回正定时器：进入/切歌后布局（spaceComponent / 行高）尚未完成时，防抖在测量完成后重新精确居中一次。
   const recentreTimerRef = useRef<NodeJS.Timeout | null>(null)
+
+  /**
+   * 「进入歌词页的上升动画」——对齐桌面参考工程：列表从第一行（偏移 0）起，
+   * easeInOutQuad 300ms 滑到当前行（REF useLyric.js 的 handleScrollLrc 默认时长）。
+   * 横屏歌词面板一进入详情页就可见，所以这就是详情页打开时看到的入场动画。
+   * 返回 false = 条件不足（无歌词 / 无高度），调用方走原强制定位。
+   */
+  const startEntryRise = useCallback((targetLine: number) => {
+    if (!flatListRef.current || !lyricLines.length) return false
+    const listHeight = listHeightRef.current || scrollInfoRef.current?.layoutMeasurement.height || 0
+    if (listHeight <= 0) return false
+    if (scrollCancelRef.current) {
+      scrollCancelRef.current()
+      scrollCancelRef.current = null
+    }
+    const paddingV = listHeight * 0.5
+    const line = Math.max(0, Math.min(targetLine, lyricLines.length - 1))
+    const targetOffset = lyricScrollLayoutRef.current.getTargetOffsetPrecise(line, listHeight, lyricLines, 0.5, paddingV, 0, true, true)
+    // 上升期间停掉逐帧跟随循环（isPauseScrollRef），并撤掉 force 门，避免它抢先写偏移。
+    isPauseScrollRef.current = true
+    forceScrollRef.current = false
+    if (forceScrollTimer.current) {
+      clearTimeout(forceScrollTimer.current)
+      forceScrollTimer.current = null
+    }
+    try { flatListRef.current.scrollToOffset({ offset: 0, animated: false }) } catch { }
+    smoothOffsetRef.current = 0
+    lastWrittenOffsetRef.current = 0
+    lastFrameTsRef.current = 0
+    lastContinuousTimeRef.current = -1
+    glideStartTsRef.current = -1
+    lineChangeTsRef.current = -1
+    glideStartedRef.current = true
+    lastContinuousIndexRef.current = line
+    markInitialPositioned()
+    requestAnimationFrame(() => {
+      const finish = () => {
+        scrollCancelRef.current = null
+        smoothOffsetRef.current = targetOffset
+        lastWrittenOffsetRef.current = targetOffset
+        glideStartTsRef.current = -1
+        lineChangeTsRef.current = -1
+        glideStartedRef.current = true
+        lastContinuousIndexRef.current = line
+        // 上升结束：交还逐帧跟随循环。
+        isPauseScrollRef.current = false
+      }
+      // 从 0 起滑（不依赖 onScroll 快照）。
+      scrollCancelRef.current = scrollOffsetRaf(flatListRef.current, 0, targetOffset, LYRIC_ENTRY_GLIDE_MS, finish, easeInOutQuad)
+    })
+    return true
+  }, [lyricLines, markInitialPositioned])
 
   // ---- 歌词手动定位浮层（PlayLine）：拖动歌词 → 虚线 + 目标行时间 + 播放三角 → 点三角 seek ----
   // 与竖屏大歌词、同屏小歌词同一套浮层、同一套交互（横屏此前没有，需求 2 的缺口）。
@@ -542,6 +604,8 @@ export default () => {
       glideFromRef.current = smoothOffsetRef.current
       glideToRef.current = offset
       glideStartTsRef.current = ts
+      // 排队的回位（测量回正 / 停手）按桌面 handleScrollLrc() 的 300ms 落位。
+      glideDurationRef.current = LINE_CHANGE_JUMP_MS
     }
     if (i !== lastContinuousIndexRef.current) {
       // REF 把换行分两类（REF Horizontal/Lyric.tsx:244-258）：连续推进一行（diff==1）先停留
@@ -549,15 +613,16 @@ export default () => {
       const isContinuousAdvance = lastContinuousIndexRef.current >= 0 && i === lastContinuousIndexRef.current + 1
       lastContinuousIndexRef.current = i
       if (!isContinuousAdvance) {
-        // 跳变（seek / 恢复首帧未知态）：取消停留窗口，立即起滑，避免恢复播放后还要干等 600ms。
+        // 跳变（seek / 恢复首帧未知态）：取消停留窗口，立即起滑（桌面 handleScrollLrc() 300ms）。
         lineChangeTsRef.current = -1
         glideStartedRef.current = true
         glideFromRef.current = smoothOffsetRef.current
         glideToRef.current = offset
         glideStartTsRef.current = ts
+        glideDurationRef.current = LINE_CHANGE_JUMP_MS
       } else {
         const runElapsed = lineChangeTsRef.current >= 0 ? ts - lineChangeTsRef.current : Number.POSITIVE_INFINITY
-        if (runElapsed > LINE_CHANGE_HOLD_MS + LINE_CHANGE_GLIDE_REF_MS) {
+        if (runElapsed > LINE_CHANGE_HOLD_MS + LINE_CHANGE_GLIDE_MS) {
           // 新的一串连续换行（上一轮的停留+滑动整周期已走完）：锚定停留起点，600ms 后再起滑。
           lineChangeTsRef.current = ts
           glideStartedRef.current = false
@@ -586,14 +651,16 @@ export default () => {
         glideFromRef.current = smoothOffsetRef.current
         glideToRef.current = offset
         glideStartTsRef.current = ts
+        glideDurationRef.current = LINE_CHANGE_GLIDE_MS
       }
       const glideElapsed = glideStartTsRef.current >= 0 ? ts - glideStartTsRef.current : Number.POSITIVE_INFINITY
-      if (glideElapsed < LINE_CHANGE_GLIDE_REF_MS) {
-        // 滑动中：easeInOutQuad。终点取起滑/重新锚定当帧记录的新行偏移；若这期间行高测量修正了
-        // 目标，滑动结束后由下面的指数平滑继续收敛（小幅位移，无感），不会硬跳。
-        const p = glideElapsed / LINE_CHANGE_GLIDE_REF_MS
-        // 【第 194 轮】easeInOutSine：起停更柔，时长不变。
-        const eased = easeInOutSine(p)
+      const glideDuration = glideDurationRef.current
+      if (glideElapsed < glideDuration) {
+        // 滑动中：easeInOutQuad（与桌面 REF src/common/utils/renderer.ts 同一条曲线）。
+        // 终点取起滑/重新锚定当帧记录的新行偏移；若这期间行高测量修正了目标，
+        // 滑动结束后由下面的指数平滑继续收敛（小幅位移，无感），不会硬跳。
+        const p = glideElapsed / glideDuration
+        const eased = easeInOutQuad(p)
         smoothOffsetRef.current = glideFromRef.current + (glideToRef.current - glideFromRef.current) * eased
       } else {
         // 无停留、无滑动（或本串滑动已结束）：指数平滑跟随。同一串内后续换行走这里，
@@ -811,6 +878,8 @@ export default () => {
     isPauseScrollRef.current = true
     // 首跳落地前先隐藏列表（见 initialPositioned 注释）：切歌/首次进入都不先露第一行。
     resetInitialPositioned()
+    // 每次进入播放详情页 / 换歌：等布局就绪后播「入场上升动画」（桌面同款 300ms）。
+    entryRisePendingRef.current = true
     // 切歌 / 歌词内容变化时一并收起手动定位浮层：浮层的行高与歌词行都是按下那一刻的快照，
     // 换歌后这份快照已经属于上一首，留着会看到虚线停在新歌的列表上（浮层本身不会自动消失）。
     dragStartOffsetRef.current = null
@@ -1012,6 +1081,12 @@ export default () => {
       const i = findLineIndexByTime(lyricLinesRef.current, sec * 1000)
       if (i >= 0) target = i
     }
+    // 【桌面对齐】进入详情页 / 换歌后的首个布局：播「从第一行到当前行」的上升动画，
+    // 取代原来的瞬时强制定位（用户要的就是看到第一行再升上去）。
+    if (entryRisePendingRef.current && startEntryRise(target)) {
+      entryRisePendingRef.current = false
+      return
+    }
     handleScrollToActiveRef.current(target, true)
     // 显形延到「原生滚动真正落地」之后（双帧）：单帧 rAF 仍可能抢在 scrollToOffset 落点之前，
     // 露出一帧第 0 行。第二帧再定位一次 + 再显形，确保露出的第一帧就在当前行。
@@ -1023,7 +1098,7 @@ export default () => {
     })
     // 布局（spaceComponent / 行高）可能尚未完成，150ms 后再次精确回正确保高亮行居中。
     scheduleRecentreRef.current()
-  }, [markInitialPositioned])
+  }, [markInitialPositioned, startEntryRise])
 
   // 【第 55 轮第 1 条】单击歌词**不再**跳转播放（用户报「点一下歌词就跳走」，是误触来源）。
   // 改为双击跳转：两次点击落在**同一行**、间隔 < LYRIC_DOUBLE_TAP_MS 才算一次双击。

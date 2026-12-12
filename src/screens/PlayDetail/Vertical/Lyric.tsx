@@ -18,7 +18,7 @@ import { getPosition } from '@/plugins/player'
 import { LyricScrollLayout } from '@/utils/lyricScroll'
 import { audioClock } from '@/core/player/audioClock'
 import { createStyle } from '@/utils/tools'
-import { scrollToRaf } from '@/utils/scroll'
+import { scrollToRaf, scrollOffsetRaf } from '@/utils/scroll'
 import { updateSetting } from '@/core/common'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
@@ -36,7 +36,19 @@ import PlayLine, { type PlayLineType } from '@/screens/PlayDetail/components/Pla
 // 例外：大歌词「换行停留」时长按需求 #1 直接对齐 REF 参考工程，以本文件下方的
 // LINE_CHANGE_HOLD_MS 定义（原因见其注释）；「换行滑动」时长已收口回 lyricAnimation
 // 的 RETURN_TO_ACTIVE_MS —— 小歌词的停手回位复用的就是它，必须同源。
-import { IDLE_RETURN_MS, LINE_CHANGE_HOLD_MS, LYRIC_DOUBLE_TAP_MS, LINE_ZOOM_MS, OVERLAY_FADE_MS, RETURN_TO_ACTIVE_MS, easeInOutSine } from '@/screens/PlayDetail/lyricAnimation'
+import {
+  IDLE_RETURN_MS,
+  LINE_CHANGE_HOLD_MS,
+  LINE_CHANGE_GLIDE_MS,
+  LINE_CHANGE_JUMP_MS,
+  LYRIC_ENTRY_GLIDE_MS,
+  LYRIC_DOUBLE_TAP_MS,
+  LINE_ZOOM_MS,
+  OVERLAY_FADE_MS,
+  RETURN_TO_ACTIVE_MS,
+  easeInOutQuad,
+  easeInOutSine,
+} from '@/screens/PlayDetail/lyricAnimation'
 // import { screenkeepAwake } from '@/utils/nativeModules/utils'
 // import { log } from '@/utils/log'
 // import { toast } from '@/utils/tools'
@@ -346,6 +358,13 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
   // 记录上一帧的 active，用于检测“从封面页切回歌词页”的上升沿，
   // 上升沿这一次强制走 force 路径，避免被 [line, active] effect 的“舒适区动画滚动”抢先。
   const activeRef = useRef(active)
+  // 渲染期同步的 latest active（供延迟回调读取，避免拿到旧闭包）。
+  const activeLiveRef = useRef(active)
+  activeLiveRef.current = active
+  // 「进入歌词页的上升动画」是否还没播：每次进入播放详情页（组件重挂）/ 换歌（歌词变更）时置真。
+  // 播过一次即假；之后换行交给连续滚动循环（桌面节奏：停留 600ms + 滑行 600ms）。
+  // 参考 REF useLyric.js：挂载歌词面板后 handleScrollLrc() 从 scrollTop 0 缓动到当前行。
+  const entryRisePendingRef = useRef(true)
   // 缓存歌词行高与累计偏移，把滚动定位从 O(n²) 降到 O(1)。
   const lyricScrollLayoutRef = useRef(new LyricScrollLayout(isSmallWindow ? 40 : 54))
   const scrollCancelRef = useRef<(() => void) | null>(null)
@@ -660,25 +679,19 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
   // 未声明的标识符就是这么报的，挂在 useEffect 里所以栈上是 commitHookEffectListMount。
   // 改这段时务必保留声明：它和 glideFromRef / glideToRef 是一组，缺一即崩。
   const glideStartTsRef = useRef(-1)
-  // 换行节奏对齐 REF 参考工程（需求 #1「换行动画顺滑不生硬」）：
+  // 换行节奏对齐 REF 参考工程（lx-music-desktop-2.12.7）：
   //   REF 是「连续换行（diff==1）后先停留，再用固定时长滑到新行」——
-  //   停留见 REF Vertical/Lyric.tsx:290-298（diff==1 时 setTimeout 后才 handleScrollToActive），
-  //   滑动见 REF Vertical/Lyric.tsx:186（scrollTo(..., 600)）；非连续跳变则立即定位。
-  // 【第 30 轮】停留时长从 REF 的 600ms 收到 lyricAnimation 的 LINE_CHANGE_HOLD_MS
-  //   （designMotion.quick，200）——用户报「逐词加载完到下一行，换行动画有很大延迟」，
-  //   延迟就是这段干等；滑动时长不动，仍是下面的 RETURN_TO_ACTIVE_MS。
-  //   现在两个时长都在共享文件里（大歌词横竖屏 + 小歌词回位同源），本文件不再留魔数。
-  // ⚠️ 停留窗口锚定在【一串连续换行的第一行】，不是锚定最后一次换行：
+  //   停留见 REF utils/compositions/useLyric.js（isDelayScroll=true 时 setTimeout 600ms），
+  //   滑动见同文件 handleScrollLrc(600)（easeInOutQuad 600ms）；非连续跳变则 handleScrollLrc()
+  //   立即 300ms，挂载/首次定位同样是 300ms。
+  //   ⚠️ 停留窗口锚定在【一串连续换行的第一行】，不是锚定最后一次换行：
   //   串内后续换行只更新滑动目标、绝不重置 lineChangeTsRef。否则行间隔小的快歌里
-  //   窗口会被每次换行续命、列表长时间不动（比原缺陷更糟）。REF 同样是「首个停留窗口到点
-  //   即起滑，后续换行只改目标」，因此不会冻住。「新的一串」判据：距锚点已超过
-  //   停留+滑动（即上一轮整周期已走完）。
-  //   滑动时长用 lyricAnimation 的 RETURN_TO_ACTIVE_MS —— 小歌词 MiniLyric 的停手回位
-  //   复用的就是这条滑动的时长，用户要求两者同速（「小歌词滑完返回播放进度比大歌词快」），
-  //   所以它必须住在共享文件里、由两边共同引用，而不是各写一个 600 在这里和小歌词那边。
-  //   别与 LINE_CHANGE_GLIDE_MS 混淆：那个（designMotion.quick，200）是小歌词「换行跟随」的
-  //   时长，本次不动。
-  const LINE_CHANGE_GLIDE_REF_MS = RETURN_TO_ACTIVE_MS
+  //   窗口会被每次换行续命、列表长时间不动。「新的一串」判据：距锚点已超过
+  //   停留+滑行（即上一轮整周期已走完）。
+  // glideDurationRef：本次滑动的时长。连续换行 600（LINE_CHANGE_GLIDE_MS），
+  // 跳变 / 恢复首帧 300（LINE_CHANGE_JUMP_MS）。起滑时写入，滑动中只读。
+  // 手动回位另用 RETURN_TO_ACTIVE_MS（不跟换行同速），别混。
+  const glideDurationRef = useRef(LINE_CHANGE_GLIDE_MS)
   // lineChangeTsRef：当前这串连续换行的停留锚点（< 0 = 不在串内，直接平滑跟随）。
   const lineChangeTsRef = useRef(-1)
   // glideStartedRef：本串是否已经起过滑（防止停留到点后每帧重复起滑；新的一串开始时复位；
@@ -691,6 +704,65 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
   // 同一行内的平滑速率：只用来吸收行高测量带来的小幅修正（12/s ≈ 200ms 收敛 95%），
   // 目标本身基本不动，不会产生可见位移。
   const SMOOTH_RATE_NORMAL = 12
+
+  /**
+   * 「进入歌词页的上升动画」——完全对齐桌面参考工程：
+   * REF 挂载歌词面板后 `handleScrollLrc()`（默认 300ms / easeInOutQuad）把列表从
+   * `scrollTop 0`（第一行）缓动到当前行。这里做同一件事：
+   *   1. 立即把列表摆回偏移 0（显示第一行），并显形；
+   *   2. 300ms easeInOutQuad 滑到当前行。
+   * 返回 false = 当前还不具备条件（没有歌词 / 还没量到高度），调用方走原强制定位。
+   *
+   * 调用点：
+   *   · [active] useLayoutEffect —— 从封面页切到歌词页（每次进入详情页后的首次激活）；
+   *   · handleContentSizeChange —— 激活时歌词还在异步加载，等布局就绪后补播。
+   * 播放中期间用 isPauseScrollRef 拦住逐帧跟随循环，保证这 300ms 只有本动画在写偏移。
+   */
+  const startEntryRise = useCallback((targetLine: number) => {
+    if (!flatListRef.current || !lyricLines.length) return false
+    const listHeight = pageHeightRef.current > 0 ? pageHeightRef.current : pagerHeight
+    if (listHeight <= 0) return false
+    if (scrollCancelRef.current) {
+      scrollCancelRef.current()
+      scrollCancelRef.current = null
+    }
+    const paddingV = pageHeightRef.current > 0 ? pageHeightRef.current * 0.5 : 0
+    const line = Math.max(0, Math.min(targetLine, lyricLines.length - 1))
+    const targetOffset = lyricScrollLayoutRef.current.getTargetOffsetPrecise(line, listHeight, lyricLines, 0.5, paddingV)
+    // 先摆回第一行并显形：useLayoutEffect 调用时这发生在首帧绘制前，不会闪当前行。
+    isPauseScrollRef.current = true
+    try { flatListRef.current.scrollToOffset({ offset: 0, animated: false }) } catch { }
+    scrollYRef.current = 0
+    smoothOffsetRef.current = 0
+    smoothVelocityRef.current = 0
+    lastWrittenOffsetRef.current = 0
+    lastFrameTsRef.current = 0
+    lastContinuousTimeRef.current = -1
+    glideStartTsRef.current = -1
+    lineChangeTsRef.current = -1
+    glideStartedRef.current = true
+    lastContinuousIndexRef.current = line
+    lastScrolledLineRef.current = line
+    markInitialPositioned()
+    requestAnimationFrame(() => {
+      const finish = () => {
+        scrollCancelRef.current = null
+        smoothOffsetRef.current = targetOffset
+        lastWrittenOffsetRef.current = targetOffset
+        scrollYRef.current = targetOffset
+        glideStartTsRef.current = -1
+        lineChangeTsRef.current = -1
+        glideStartedRef.current = true
+        lastContinuousIndexRef.current = line
+        // 上升结束：交还逐帧跟随循环（仅在仍处于歌词页时）。
+        if (activeLiveRef.current) isPauseScrollRef.current = false
+      }
+      // 从 0 起滑（不依赖 onScroll 快照，避免首帧 info 缺失/陈旧把起点算错）。
+      scrollCancelRef.current = scrollOffsetRaf(flatListRef.current, 0, targetOffset, LYRIC_ENTRY_GLIDE_MS, finish, easeInOutQuad)
+    })
+    return true
+  }, [lyricLines, pagerHeight, markInitialPositioned])
+
   const scrollToActiveContinuous = (ts: number) => {
     const t = audioClock.getTime() * 1000 // ms
     if (t === lastContinuousTimeRef.current) {
@@ -725,6 +797,8 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
       glideToRef.current = continuousOffset
       glideStartTsRef.current = ts
       glideStartVelocityRef.current = smoothVelocityRef.current
+      // 排队的回位（测量回正 / 停手）按桌面 handleScrollLrc() 的 300ms 落位。
+      glideDurationRef.current = LINE_CHANGE_JUMP_MS
     }
     if (i !== lastContinuousIndexRef.current) {
       // REF 把换行分两类（REF Vertical/Lyric.tsx:290-298）：连续推进一行（diff==1）先停留
@@ -732,16 +806,17 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
       const isContinuousAdvance = lastContinuousIndexRef.current >= 0 && i === lastContinuousIndexRef.current + 1
       lastContinuousIndexRef.current = i
       if (!isContinuousAdvance) {
-        // 跳变（seek / 恢复首帧未知态）：取消停留窗口，立即起滑，避免恢复播放后还要干等 600ms。
+        // 跳变（seek / 恢复首帧未知态）：取消停留窗口，立即起滑（桌面 handleScrollLrc() 300ms）。
         lineChangeTsRef.current = -1
         glideStartedRef.current = true
         glideFromRef.current = smoothOffsetRef.current
         glideToRef.current = continuousOffset
         glideStartTsRef.current = ts
         glideStartVelocityRef.current = 0
+        glideDurationRef.current = LINE_CHANGE_JUMP_MS
       } else {
         const runElapsed = lineChangeTsRef.current >= 0 ? ts - lineChangeTsRef.current : Number.POSITIVE_INFINITY
-        if (runElapsed > LINE_CHANGE_HOLD_MS + LINE_CHANGE_GLIDE_REF_MS) {
+        if (runElapsed > LINE_CHANGE_HOLD_MS + LINE_CHANGE_GLIDE_MS) {
           // 新的一串连续换行（上一轮的停留+滑动整周期已走完）：锚定停留起点，600ms 后再起滑。
           lineChangeTsRef.current = ts
           glideStartedRef.current = false
@@ -756,6 +831,7 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
           glideToRef.current = continuousOffset
           glideStartTsRef.current = ts
           glideStartVelocityRef.current = smoothVelocityRef.current
+          glideDurationRef.current = LINE_CHANGE_GLIDE_MS
         }
         // 同一串内、仍在停留窗口：什么都不做——只更新目标（起滑那一帧会用上当帧的
         // continuousOffset），停留锚点绝不重置。这是快歌（行间隔 <600ms）不被冻住的关键。
@@ -776,16 +852,19 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
         glideToRef.current = continuousOffset
         glideStartTsRef.current = ts
         glideStartVelocityRef.current = 0
+        glideDurationRef.current = LINE_CHANGE_GLIDE_MS
       }
       const glideElapsed = glideStartTsRef.current >= 0 ? ts - glideStartTsRef.current : Number.POSITIVE_INFINITY
-      if (glideElapsed < LINE_CHANGE_GLIDE_REF_MS) {
-        // 滑动中：easeInOutQuad。终点取起滑/重新锚定当帧记录的新行偏移；若这期间行高测量修正了
-        // 目标，滑动结束后由下面的指数平滑继续收敛（小幅位移，无感），不会硬跳。
-        const p = glideElapsed / LINE_CHANGE_GLIDE_REF_MS
+      const glideDuration = glideDurationRef.current
+      if (glideElapsed < glideDuration) {
+        // 滑动中：easeInOutQuad（与桌面 REF src/common/utils/renderer.ts 同一条曲线）。
+        // 终点取起滑/重新锚定当帧记录的新行偏移；若这期间行高测量修正了目标，
+        // 滑动结束后由下面的指数平滑继续收敛（小幅位移，无感），不会硬跳。
+        const p = glideElapsed / glideDuration
         const from = glideFromRef.current
         const to = glideToRef.current
         const distance = to - from
-        const rawMomentum = glideStartVelocityRef.current * (LINE_CHANGE_GLIDE_REF_MS / 1000)
+        const rawMomentum = glideStartVelocityRef.current * (glideDuration / 1000)
         // 同向时限制在距离的 1.25 倍内，避免速度过大越过目标再回弹。
         const momentum = Math.sign(rawMomentum) === Math.sign(distance)
           ? Math.sign(rawMomentum) * Math.min(Math.abs(rawMomentum), Math.abs(distance) * 1.25)
@@ -799,8 +878,8 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
           const h01 = -2 * p3 + 3 * p2
           smoothOffsetRef.current = h00 * from + h10 * momentum + h01 * to
         } else {
-          // 【第 194 轮】easeInOutSine：起停更柔，时长不变（不会整体变慢）。
-          const eased = easeInOutSine(p)
+          // easeInOutQuad：与桌面 REF 同一条曲线（起停柔、中段略快、每帧位移连续）。
+          const eased = easeInOutQuad(p)
           smoothOffsetRef.current = from + distance * eased
         }
       } else {
@@ -1050,6 +1129,8 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
     }
     // 新歌词 = 新列表：重新收起首帧，等这一份歌词定位落地后再显形。
     resetInitialPositioned()
+    // 每次进入播放详情页 / 换歌：下一次激活歌词页（或歌词就绪）时播「入场上升动画」。
+    entryRisePendingRef.current = true
     lyricScrollLayoutRef.current.reset()
     lastScrolledLineRef.current = -1
     lineRef.current.prevLine = 0
@@ -1262,6 +1343,15 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
         try { lrcAnchorToTime(cachedPosition * 1000, false) } catch {}
       }
     }
+    // 【桌面对齐】进入歌词页的上升动画：列表从第一行 300ms 缓动到当前行。
+    // 每次进入播放详情页（组件重挂）后首次激活只播一次；换歌（歌词变更）会重新置真。
+    // 播完后自动交还逐帧跟随循环；这里 return，跳过下面那套强制定位/补定位。
+    if (entryRisePendingRef.current && startEntryRise(immediateLine >= 0 ? immediateLine : 0)) {
+      entryRisePendingRef.current = false
+      positionedLineRef.current = immediateLine
+      return
+    }
+
     // 列表当前停的行和这次激活要显示的行不一致（冷启动引擎行滞后）：先把首帧收起来，
     // 等本次强制定位落地后再显形 —— 彻底消掉「先露开头一帧」。
     if (immediateLine >= 0 && positionedLineRef.current !== immediateLine) resetInitialPositioned()
@@ -1314,7 +1404,7 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
     return () => {
       retryTimers.forEach(timer => clearTimeout(timer))
     }
-  }, [active, getLineIndexForTime, handleScrollToActive, setForceScroll, markInitialPositioned, resetInitialPositioned])
+  }, [active, getLineIndexForTime, handleScrollToActive, setForceScroll, markInitialPositioned, resetInitialPositioned, startEntryRise])
 
   // 页面真实高度（onLayout）到来后用精确高度把高亮行重新定位到中央，
   // 修正首次用估算高度（winHeight-180）计算偏移、导致切到歌词页时高亮行偶发不居中的问题。
@@ -1473,11 +1563,18 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
       lineRef.current.line = hint
       try { lrcAnchorToTime(playerState.progress.nowPlayTime * 1000, false) } catch {}
     }
+    // 【桌面对齐】歌词异步到达时，如果此刻已在歌词页（active），补播入场上升动画。
+    // 如果还在封面页（!active），保持隐藏、等 [active] 激活时再播（那时 useLayoutEffect 里会做）。
+    if (entryRisePendingRef.current && activeLiveRef.current && startEntryRise(target)) {
+      entryRisePendingRef.current = false
+      positionedLineRef.current = target
+      return
+    }
     handleScrollToActiveRef.current(target, true)
     positionedLineRef.current = target
     // 首跳已落地：放行首帧（见 initialPositioned 注释）。
     markInitialPositioned()
-  }, [markInitialPositioned, getPausedLineHint])
+  }, [markInitialPositioned, getPausedLineHint, startEntryRise])
 
   return (
     <View

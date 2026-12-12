@@ -1,5 +1,5 @@
 import { memo, useState, useRef, useMemo, useEffect, useCallback } from 'react'
-import { View, AppState, type LayoutChangeEvent } from 'react-native'
+import { View, AppState, Animated, type LayoutChangeEvent } from 'react-native'
 import type { PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
 import VerticalPager, { type VerticalPagerHandle } from './VerticalPager'
 import MiniLyric, { getMiniLyricRowHeight } from '../components/MiniLyric'
@@ -83,6 +83,14 @@ const estimatePageHeight = (
 
 const VerticalNew = memo(({ componentId }: { componentId: string }) => {
   const [pageIndex, setPageIndex] = useState(0)
+  // 详情页「显示动画」：底部控制条随推入转场淡入（0.5s）。
+  // 对齐桌面 REF PlayDetail——整页 slideInRight 期间 PlayBar 不渲染，@after-enter 后
+  // 以 fadeIn（animated 0.5s）浮现。这里用系统 push 做滑入，控制条同时 0→1 淡入，
+  // 只淡自身、透明时露出的是本页背景（不露到底下首页）。
+  const playerFade = useRef(new Animated.Value(0)).current
+  useEffect(() => {
+    Animated.timing(playerFade, { toValue: 1, duration: 500, useNativeDriver: true }).start()
+  }, [playerFade])
   // 窗口 / 状态栏高度提前读取：首帧布局状态的初始值要用它们算估算（见下面 useState）。
   const { width: winWidth, height: winHeight } = useWindowSize()
   const statusBarHeight = useStatusbarHeight()
@@ -714,9 +722,9 @@ const VerticalNew = memo(({ componentId }: { componentId: string }) => {
             歌词页(pageIndex===1)底部都显示该控制条（不折叠、不透明隐藏）。
             Player 本身是 memo + 稳定 props，pageIndex 变化不会引起其重渲染；
             保留挂载避免切页卸载/重挂导致的掉帧。 */}
-        <View>
+        <Animated.View style={{ opacity: playerFade }}>
           <Player componentId={componentId} />
-        </View>
+        </Animated.View>
       </View>
       <PlayerPlaylist ref={playlistRef} />
     </>
