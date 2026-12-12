@@ -1080,6 +1080,26 @@ export default () => {
 
   return (
     <View style={[styles.container, { paddingBottom: safeAreaBottom }]} {...panResponder.panHandlers}>
+      {/* 【进入即到位】首跳定位落地前，先用「当前行静态占位」把它居中画出来（复用同一行
+          渲染器 → 位置/样式/逐字都与列表一致），避免透明度门控期间那块「空白 + 闪一下」。
+          定位落地后 FlatList 显形、占位卸载，两者显示同一行同一位置 → 无缝衔接。 */}
+      {!initialPositioned && line >= 0 && lyricLines[line] ? (
+        <View
+          pointerEvents="none"
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, justifyContent: 'center', alignItems: 'center' }}
+        >
+          <LrcLine
+            line={lyricLines[line]}
+            lineNum={line}
+            activeLine={line}
+            onLayout={() => {}}
+            onPress={() => {}}
+            wordsByIndex={wordsByIndex}
+            pageOnTop={true}
+            lineWidth={listWidth}
+          />
+        </View>
+      ) : null}
       <FlatList
         // key 随歌词内容变化：强制重新挂载，使 initialNumToRender（整首行数）在
         // “切歌 / 异步歌词到达”时也生效，首屏把每一行都渲染一次并完成实测（对齐竖屏）。
