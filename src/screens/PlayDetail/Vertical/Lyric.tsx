@@ -18,7 +18,7 @@ import { getPosition } from '@/plugins/player'
 import { LyricScrollLayout } from '@/utils/lyricScroll'
 import { audioClock } from '@/core/player/audioClock'
 import { createStyle } from '@/utils/tools'
-import { scrollToRaf, scrollOffsetRafDynamic } from '@/utils/scroll'
+import { scrollToRaf, scrollOffsetRaf } from '@/utils/scroll'
 import { updateSetting } from '@/core/common'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
@@ -42,6 +42,8 @@ import {
   LINE_CHANGE_GLIDE_MS,
   LINE_CHANGE_JUMP_MS,
   LYRIC_ENTRY_GLIDE_MS,
+  ENTRY_FROM_HEAD_MAX_LINES,
+  ENTRY_APPROACH_LINES,
   LYRIC_DOUBLE_TAP_MS,
   LINE_ZOOM_MS,
   OVERLAY_FADE_MS,
@@ -718,7 +720,7 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
    *   · handleContentSizeChange —— 激活时歌词还在异步加载，等布局就绪后补播。
    * 播放中期间用 isPauseScrollRef 拦住逐帧跟随循环，保证这 300ms 只有本动画在写偏移。
    */
-  const startEntryRise = useCallback((targetLine: number) => {
+  const startEntryRise = useCallback((onFinish?: () => void) => {
     if (!flatListRef.current || !lyricLines.length) return false
     const listHeight = pageHeightRef.current > 0 ? pageHeightRef.current : pagerHeight
     if (listHeight <= 0) return false
@@ -728,42 +730,50 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
     }
     const paddingV = pageHeightRef.current > 0 ? pageHeightRef.current * 0.5 : 0
     const clampLine = (n: number) => Math.max(0, Math.min(n, lyricLines.length - 1))
-    // **每帧**按「当前高亮行」重算终点：入场那一拍行高可能还在实测修正，播放行也可能刚好推进，
-    // 用固定终点会在暂停时停在旧位置（用户反馈“歌词没滚到当前行”）。这里让终点跟着高亮行走。
-    const getTargetOffset = () => lyricScrollLayoutRef.current.getTargetOffsetPrecise(
-      clampLine(lineRef.current.line), listHeight, lyricLines, 0.5, paddingV,
-    )
-    // 先摆回第一行并显形：useLayoutEffect 调用时这发生在首帧绘制前，不会闪当前行。
+    // 终点取「当前高亮行」（与着色同一来源），入场这一拍只算一次，动画期间不再重定向 ——
+    // 避免目标边升边跳导致「一会儿上一会儿下」。所有行在内容尺寸就绪时就已实测，终点是准的。
+    const targetLine = clampLine(lineRef.current.line)
+    const targetOffset = lyricScrollLayoutRef.current.getTargetOffsetPrecise(targetLine, listHeight, lyricLines, 0.5, paddingV)
+    // 起点：靠近头部（前 N 行内）才从第一行(0)起，看得见完整的「上升」；
+    // 当前行较远时省略从头，从目标上方约 ENTRY_APPROACH_LINES 行起，避免整首飞过去的超长动画。
+    let startOffset = 0
+    if (targetLine > ENTRY_FROM_HEAD_MAX_LINES) {
+      const approxLineHeight = lyricScrollLayoutRef.current.getLineHeight(targetLine)
+      startOffset = Math.max(0, targetOffset - approxLineHeight * ENTRY_APPROACH_LINES)
+    }
+    // 先在首帧绘制前把列表摆到起点并显形，再起一次干净的上升（不做中途重定向）。
     isPauseScrollRef.current = true
-    try { flatListRef.current.scrollToOffset({ offset: 0, animated: false }) } catch { }
-    scrollYRef.current = 0
-    smoothOffsetRef.current = 0
+    try { flatListRef.current.scrollToOffset({ offset: startOffset, animated: false }) } catch { }
+    scrollYRef.current = startOffset
+    smoothOffsetRef.current = startOffset
     smoothVelocityRef.current = 0
-    lastWrittenOffsetRef.current = 0
+    lastWrittenOffsetRef.current = startOffset
     lastFrameTsRef.current = 0
     lastContinuousTimeRef.current = -1
     glideStartTsRef.current = -1
     lineChangeTsRef.current = -1
     glideStartedRef.current = true
-    lastContinuousIndexRef.current = clampLine(targetLine)
-    lastScrolledLineRef.current = clampLine(targetLine)
+    lastContinuousIndexRef.current = targetLine
+    lastScrolledLineRef.current = targetLine
     markInitialPositioned()
     requestAnimationFrame(() => {
-      const finish = (finalOffset: number) => {
+      const finish = () => {
         scrollCancelRef.current = null
-        smoothOffsetRef.current = finalOffset
-        lastWrittenOffsetRef.current = finalOffset
-        scrollYRef.current = finalOffset
+        smoothOffsetRef.current = targetOffset
+        lastWrittenOffsetRef.current = targetOffset
+        scrollYRef.current = targetOffset
         glideStartTsRef.current = -1
         lineChangeTsRef.current = -1
         glideStartedRef.current = true
-        lastContinuousIndexRef.current = clampLine(lineRef.current.line)
-        lastScrolledLineRef.current = clampLine(lineRef.current.line)
-        // 上升结束：交还逐帧跟随循环（仅在仍处于歌词页时）。
-        if (activeLiveRef.current) isPauseScrollRef.current = false
+        lastContinuousIndexRef.current = targetLine
+        lastScrolledLineRef.current = targetLine
+        // 上升结束：交还逐帧跟随循环，并补一次精确回正（不依赖舒适区，保证严格居中）。
+        if (activeLiveRef.current) {
+          isPauseScrollRef.current = false
+          onFinish?.()
+        }
       }
-      // 从 0 起滑，扫过动画期间每帧都以最新高亮行为终点，结束精确落位。
-      scrollCancelRef.current = scrollOffsetRafDynamic(flatListRef.current, 0, getTargetOffset, LYRIC_ENTRY_GLIDE_MS, finish, easeInOutQuad)
+      scrollCancelRef.current = scrollOffsetRaf(flatListRef.current, startOffset, targetOffset, LYRIC_ENTRY_GLIDE_MS, finish, easeInOutQuad)
     })
     return true
   }, [lyricLines, pagerHeight, markInitialPositioned])
@@ -862,31 +872,15 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
       const glideElapsed = glideStartTsRef.current >= 0 ? ts - glideStartTsRef.current : Number.POSITIVE_INFINITY
       const glideDuration = glideDurationRef.current
       if (glideElapsed < glideDuration) {
-        // 滑动中：easeInOutQuad（与桌面 REF src/common/utils/renderer.ts 同一条曲线）。
-        // 终点取起滑/重新锚定当帧记录的新行偏移；若这期间行高测量修正了目标，
-        // 滑动结束后由下面的指数平滑继续收敛（小幅位移，无感），不会硬跳。
+        // 滑动中：纯 easeInOutQuad（与桌面 REF src/common/utils/renderer.ts 同一条曲线）。
+        // 【2026-12-12】去掉原来的 Hermite 速度接力：它会带着上一帧速度做三次插值，
+        // 快歌连续换行时容易冲过目标再回弹（用户反馈「一会儿上一会儿下」）。
+        // 这里固定从 from 单调缓动到 to，保证只朝当前行一个方向走，绝不回弹。
         const p = glideElapsed / glideDuration
         const from = glideFromRef.current
         const to = glideToRef.current
-        const distance = to - from
-        const rawMomentum = glideStartVelocityRef.current * (glideDuration / 1000)
-        // 同向时限制在距离的 1.25 倍内，避免速度过大越过目标再回弹。
-        const momentum = Math.sign(rawMomentum) === Math.sign(distance)
-          ? Math.sign(rawMomentum) * Math.min(Math.abs(rawMomentum), Math.abs(distance) * 1.25)
-          : rawMomentum
-        if (momentum !== 0) {
-          // 三次 Hermite：起点速度 = 上一帧速度，终点速度 = 0，位置/速度连续。
-          const p2 = p * p
-          const p3 = p2 * p
-          const h00 = 2 * p3 - 3 * p2 + 1
-          const h10 = p3 - 2 * p2 + p
-          const h01 = -2 * p3 + 3 * p2
-          smoothOffsetRef.current = h00 * from + h10 * momentum + h01 * to
-        } else {
-          // easeInOutQuad：与桌面 REF 同一条曲线（起停柔、中段略快、每帧位移连续）。
-          const eased = easeInOutQuad(p)
-          smoothOffsetRef.current = from + distance * eased
-        }
+        const eased = easeInOutQuad(p)
+        smoothOffsetRef.current = from + (to - from) * eased
       } else {
         // 无停留、无滑动（或本串滑动已结束）：指数平滑跟随。同一串内后续换行走这里，
         // 每帧重算目标，天然跟得上；12/s ≈ 200ms 收敛 95%，位移连续。
@@ -1213,10 +1207,13 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
     // 不会先露顶部（0:00 附近）再跳 —— 也就不需要遮罩/隐藏列表。
     if (!active) {
       activeRef.current = active
-      // 引擎行可能滞后（冷启动停在 0）：暂停态按进度条的行先滚过去，封面页的小歌词切页时
-      // 歌词页已经在正确位置，不会再从开头滑一下。
-      const hint = getPausedLineHint()
-      handleScrollToActive(Math.max(lineRef.current.line, hint), true)
+      // 入场上升还没播时，封面页期间不要先把隐藏的歌词页强制定位到当前行：
+      // 否则切到歌词页那一拍会「先当前行、再回起点上升」，观感就是上下乱跳。
+      // 播过之后（pending=false）恢复正常：引擎行滞后时按进度条先滚过去，避免切页首帧露开头。
+      if (!entryRisePendingRef.current) {
+        const hint = getPausedLineHint()
+        handleScrollToActive(Math.max(lineRef.current.line, hint), true)
+      }
       return
     }
 
@@ -1362,19 +1359,28 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
     // 【桌面对齐】进入歌词页的上升动画：列表从第一行 300ms 缓动到当前行。
     // 每次进入播放详情页（组件重挂）后首次激活只播一次；换歌（歌词变更）会重新置真。
     // 播完后自动交还逐帧跟随循环；这里 return，跳过下面那套强制定位/补定位。
-    if (entryRisePendingRef.current && startEntryRise(immediateLine >= 0 ? immediateLine : 0)) {
-      entryRisePendingRef.current = false
-      positionedLineRef.current = immediateLine
-      // 上升动画的终点每帧跟着高亮行走，所以这里用音频真实位置校正一次行号即可
-      // （不用再强制定位，校正后 getTargetOffset 会自动把终点重定向到真实当前行）。
-      void getPosition().then((p) => {
-        if (p == null || !playerState.musicInfo.id) return
-        const pLine = getLineIndexForTime(p * 1000)
-        if (pLine >= 0 && pLine !== lineRef.current.line) {
-          try { lrcAnchorToTime(p * 1000, playerState.isPlay) } catch {}
+    if (entryRisePendingRef.current) {
+      if (startEntryRise(() => { handleScrollToActiveRef.current(lineRef.current.line, true) })) {
+        entryRisePendingRef.current = false
+        positionedLineRef.current = immediateLine
+        return
+      }
+      // 布局/歌词还没就绪：保持隐藏，稍后补播上升；仍起不来才强制定位显形（避免永久隐藏）。
+      // 不能在这里立刻强制定位 —— 否则随后补播的上升会「先下再上」。
+      isPauseScrollRef.current = true
+      const retryTimer = setTimeout(() => {
+        if (!entryRisePendingRef.current || !activeLiveRef.current) return
+        if (startEntryRise(() => { handleScrollToActiveRef.current(lineRef.current.line, true) })) {
+          entryRisePendingRef.current = false
+          positionedLineRef.current = lineRef.current.line
+          return
         }
-      })
-      return
+        setForceScroll(true)
+        handleScrollToActive(lineRef.current.line, true)
+        markInitialPositioned()
+        entryRisePendingRef.current = false
+      }, 150)
+      return () => clearTimeout(retryTimer)
     }
 
     // 列表当前停的行和这次激活要显示的行不一致（冷启动引擎行滞后）：先把首帧收起来，
@@ -1429,7 +1435,7 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
     return () => {
       retryTimers.forEach(timer => clearTimeout(timer))
     }
-  }, [active, getLineIndexForTime, handleScrollToActive, setForceScroll, markInitialPositioned, resetInitialPositioned, startEntryRise])
+  }, [active, getLineIndexForTime, handleScrollToActive, setForceScroll, markInitialPositioned, resetInitialPositioned, scheduleRecentre, startEntryRise])
 
   // 页面真实高度（onLayout）到来后用精确高度把高亮行重新定位到中央，
   // 修正首次用估算高度（winHeight-180）计算偏移、导致切到歌词页时高亮行偶发不居中的问题。
@@ -1589,17 +1595,25 @@ export default ({ active = true, pagerHeight = 0 }: { active?: boolean, pagerHei
       try { lrcAnchorToTime(playerState.progress.nowPlayTime * 1000, false) } catch {}
     }
     // 【桌面对齐】歌词异步到达时，如果此刻已在歌词页（active），补播入场上升动画。
-    // 如果还在封面页（!active），保持隐藏、等 [active] 激活时再播（那时 useLayoutEffect 里会做）。
-    if (entryRisePendingRef.current && activeLiveRef.current && startEntryRise(target)) {
-      entryRisePendingRef.current = false
-      positionedLineRef.current = target
-      return
+    if (entryRisePendingRef.current) {
+      if (activeLiveRef.current && startEntryRise(() => { handleScrollToActiveRef.current(lineRef.current.line, true) })) {
+        entryRisePendingRef.current = false
+        positionedLineRef.current = target
+        return
+      }
+      if (!activeLiveRef.current) {
+        // 还在封面页：保持隐藏、停在起点，等切到歌词页时再播上升。
+        // 不要先在后台强制定位到当前行——否则激活瞬间会先看到当前行、再被拉回起点上升，
+        // 就是用户反馈的「一会儿上一会儿下」。
+        isPauseScrollRef.current = true
+        return
+      }
     }
     handleScrollToActiveRef.current(target, true)
     positionedLineRef.current = target
     // 首跳已落地：放行首帧（见 initialPositioned 注释）。
     markInitialPositioned()
-  }, [markInitialPositioned, getPausedLineHint, startEntryRise])
+  }, [markInitialPositioned, getPausedLineHint, scheduleRecentre, startEntryRise])
 
   return (
     <View

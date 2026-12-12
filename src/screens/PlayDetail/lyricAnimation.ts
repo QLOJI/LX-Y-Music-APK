@@ -23,6 +23,16 @@ export const easeInOutQuad = (p: number) =>
 export const LYRIC_ENTRY_GLIDE_MS = 300
 
 /**
+ * 入场上升「从第一行开始」的最大当前行索引：当前行在前 N 行内时，列表从第 1 行
+ * （偏移 0）起、明显向上滑到当前行；超过 N 行（歌已过半）就**省略从头**，改从目标
+ * 上方几行起滑 —— 否则整首歌一次性飞过去，视觉距离太长、动画显得又长又乱。
+ */
+export const ENTRY_FROM_HEAD_MAX_LINES = 8
+
+/** 省略「从头」时，入场上升从目标上方约这么多行处起滑（距离短、只做一次干净的上升）。 */
+export const ENTRY_APPROACH_LINES = 3
+
+/**
  * 连续换行（diff==1）后的「停留」时长。
  *
  * 【2026-12-12 修复】桌面 REF 默认 isDelayScroll=true 时是 600ms 停留 + 600ms 滑行，

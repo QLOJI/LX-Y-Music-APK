@@ -21,7 +21,7 @@ import { COMPONENT_IDS } from '@/config/constant'
 import { AnimatedColorText } from '@/components/common/Text'
 import { setSpText } from '@/utils/pixelRatio'
 import settingState from '@/store/setting/state'
-import { scrollToRaf, scrollOffsetRafDynamic } from '@/utils/scroll'
+import { scrollToRaf, scrollOffsetRaf } from '@/utils/scroll'
 import { LyricScrollLayout } from '@/utils/lyricScroll'
 import { audioClock } from '@/core/player/audioClock'
 import KaraokeLyric from '@/screens/PlayDetail/components/KaraokeLyric'
@@ -35,6 +35,8 @@ import {
   LINE_CHANGE_GLIDE_MS,
   LINE_CHANGE_JUMP_MS,
   LYRIC_ENTRY_GLIDE_MS,
+  ENTRY_FROM_HEAD_MAX_LINES,
+  ENTRY_APPROACH_LINES,
   LYRIC_DOUBLE_TAP_MS,
   LINE_ZOOM_MS,
   OVERLAY_FADE_MS,
@@ -316,10 +318,11 @@ export default () => {
   // 首屏定位门控（与竖屏 Lyric 同款）：列表在「首跳定位落地」之前先隐藏。
   // 横屏此前没有这道门控 → 首帧停在 offset 0（第一行居中）直接可见，随后 onContentSizeChange
   // 才瞬跳到当前行，用户看到的就是「歌词从第一行跳跃」。现在先隐藏、定位落地后再显形。
-  // 【进入可见、不闪】初值 true：列表从第一帧就可见，不再靠"隐藏→显形"（那一下整列文字
-  // 突然出现=肉眼可见的闪）。进入时的定位用进度条对准当前行、且发生在推入转场的前几帧
-  // （歌词区还在屏幕右缘滑入），肉眼看不到从第一行的过渡。
-  const [initialPositioned, setInitialPositioned] = useState(true)
+  // 首帧定位门控（与竖屏同一口径）：入场上升「落地前」先隐藏列表，避免先露第一行（头部）
+  // 再跳到当前行的闪动；入场上升会从起点（近头部=第一行 / 较远=目标上方几行）升到当前行，
+  // 在 `markInitialPositioned` 之后才显形。内容尺寸就绪前不显示，正好对齐桌面 REF
+  // 「LyricPlayer 在 slideIn 之后才挂载」的观感。
+  const [initialPositioned, setInitialPositioned] = useState(false)
   const initialPositionedRef = useRef(false)
   const markInitialPositioned = useCallback(() => {
     if (initialPositionedRef.current) return
@@ -340,7 +343,7 @@ export default () => {
    * 横屏歌词面板一进入详情页就可见，所以这就是详情页打开时看到的入场动画。
    * 返回 false = 条件不足（无歌词 / 无高度），调用方走原强制定位。
    */
-  const startEntryRise = useCallback((targetLine: number) => {
+  const startEntryRise = useCallback((onFinish?: () => void) => {
     if (!flatListRef.current || !lyricLines.length) return false
     const listHeight = listHeightRef.current || scrollInfoRef.current?.layoutMeasurement.height || 0
     if (listHeight <= 0) return false
@@ -350,11 +353,17 @@ export default () => {
     }
     const paddingV = listHeight * 0.5
     const clampLine = (n: number) => Math.max(0, Math.min(n, lyricLines.length - 1))
-    // **每帧**按「当前高亮行」重算终点：暂停时没有逐帧跟随循环兜底，入场那一拍若用了滞后
-    // 的进度/目标，升完就会停在旧行（用户反馈“歌词没滚到当前行”）。
-    const getTargetOffset = () => lyricScrollLayoutRef.current.getTargetOffsetPrecise(
-      clampLine(lineRef.current.line), listHeight, lyricLines, 0.5, paddingV, 0, true, true,
-    )
+    // 终点只算一次：取「当前高亮行」（与着色同一来源），动画期间不再重定向，
+    // 保证只朝当前行单调上升、绝不中途改目标来回跳（用户反馈的「一会儿上一会儿下」）。
+    const targetLine = clampLine(lineRef.current.line)
+    const targetOffset = lyricScrollLayoutRef.current.getTargetOffsetPrecise(targetLine, listHeight, lyricLines, 0.5, paddingV, 0, true, true)
+    // 起点：靠近头部（前 N 行内）才从第一行(0)起；当前行较远时省略从头，
+    // 从目标上方约 ENTRY_APPROACH_LINES 行起，避免整首歌飞过去的超长上升。
+    let startOffset = 0
+    if (targetLine > ENTRY_FROM_HEAD_MAX_LINES) {
+      const approxLineHeight = lyricScrollLayoutRef.current.getLineHeight(targetLine)
+      startOffset = Math.max(0, targetOffset - approxLineHeight * ENTRY_APPROACH_LINES)
+    }
     // 上升期间停掉逐帧跟随循环（isPauseScrollRef），并撤掉 force 门，避免它抢先写偏移。
     isPauseScrollRef.current = true
     forceScrollRef.current = false
@@ -362,30 +371,30 @@ export default () => {
       clearTimeout(forceScrollTimer.current)
       forceScrollTimer.current = null
     }
-    try { flatListRef.current.scrollToOffset({ offset: 0, animated: false }) } catch { }
-    smoothOffsetRef.current = 0
-    lastWrittenOffsetRef.current = 0
+    try { flatListRef.current.scrollToOffset({ offset: startOffset, animated: false }) } catch { }
+    smoothOffsetRef.current = startOffset
+    lastWrittenOffsetRef.current = startOffset
     lastFrameTsRef.current = 0
     lastContinuousTimeRef.current = -1
     glideStartTsRef.current = -1
     lineChangeTsRef.current = -1
     glideStartedRef.current = true
-    lastContinuousIndexRef.current = clampLine(targetLine)
+    lastContinuousIndexRef.current = targetLine
     markInitialPositioned()
     requestAnimationFrame(() => {
-      const finish = (finalOffset: number) => {
+      const finish = () => {
         scrollCancelRef.current = null
-        smoothOffsetRef.current = finalOffset
-        lastWrittenOffsetRef.current = finalOffset
+        smoothOffsetRef.current = targetOffset
+        lastWrittenOffsetRef.current = targetOffset
         glideStartTsRef.current = -1
         lineChangeTsRef.current = -1
         glideStartedRef.current = true
-        lastContinuousIndexRef.current = clampLine(lineRef.current.line)
-        // 上升结束：交还逐帧跟随循环。
+        lastContinuousIndexRef.current = targetLine
+        // 上升结束：交还逐帧跟随循环，并补一次静默回正（行高后到实测修正时）。
         isPauseScrollRef.current = false
+        onFinish?.()
       }
-      // 从 0 起滑，每帧以最新高亮行为终点，结束精确落位。
-      scrollCancelRef.current = scrollOffsetRafDynamic(flatListRef.current, 0, getTargetOffset, LYRIC_ENTRY_GLIDE_MS, finish, easeInOutQuad)
+      scrollCancelRef.current = scrollOffsetRaf(flatListRef.current, startOffset, targetOffset, LYRIC_ENTRY_GLIDE_MS, finish, easeInOutQuad)
     })
     return true
   }, [lyricLines, markInitialPositioned])
@@ -1097,7 +1106,7 @@ export default () => {
     }
     // 【桌面对齐】进入详情页 / 换歌后的首个布局：播「从第一行到当前行」的上升动画，
     // 取代原来的瞬时强制定位（用户要的就是看到第一行再升上去）。
-    if (entryRisePendingRef.current && startEntryRise(target)) {
+    if (entryRisePendingRef.current && startEntryRise(() => { handleScrollToActiveRef.current(lineRef.current.line, true) })) {
       entryRisePendingRef.current = false
       return
     }
@@ -1195,10 +1204,8 @@ export default () => {
         data={lyricLines}
         renderItem={renderItem}
         keyExtractor={getkey}
-        // 【不再靠透明度门控】整列从一开始就可见（opacity 恒 1）：隐藏→显形那一下整列突然
-        // 出现就是用户看到的"闪"。进入时的首跳用进度条对准当前行、且在推入转场前几帧完成，
-        // 歌词区此时还在屏幕右缘滑入 → 从第一行的过渡肉眼不可见。
-        style={{ flex: 1 }}
+        // 首帧定位门控：入场上升开始（markInitialPositioned）前先隐藏，避免先露第一行再跳。
+        style={{ flex: 1, opacity: initialPositioned ? 1 : 0 }}
         ref={flatListRef}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={listPadding}
