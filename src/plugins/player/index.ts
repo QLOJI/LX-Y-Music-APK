@@ -109,6 +109,9 @@ const initial = async({ volume, playRate, cacheSize, isHandleAudioFocus, isEnabl
     preferredForwardBufferDuration: 60, // 引导 AVPlayer 提前预读约 60s，弱网更平滑
     waitForBuffer: true, // 缓冲不足时等待而非中断播放
     handleAudioFocus: isHandleAudioFocus,
+    // 【安卓音频链路】明确声明内容类型为 music：ExoPlayer 会据此选择更合适的 AudioTrack
+    // 属性与音频焦点策略，蓝牙路由/优先级更稳，降低蓝牙下偶发卡顿。iOS 端忽略该项。
+    androidAudioContentType: 'music',
     // 【第 33 轮第 7 条】「启用音频卸载」接线：以前这里硬编码 false，而设置页的开关照常展示
     // ⇒ 勾不勾都一样（用户原话「目前不可用需修复」）。现与参考工程
     // lx-music-mobile-ios-adaptation 的写法逐字一致：audioOffload 取设置值。
