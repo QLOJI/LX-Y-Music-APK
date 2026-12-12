@@ -11,6 +11,7 @@ import OnlineListItem from '@/components/OnlineList/ListItem'
 import listState from '@/store/list/state'
 import playerState from '@/store/player/state'
 import { getListPosition, getListPrevSelectId, saveListPosition } from '@/utils/data'
+import { getListMusicSync } from '@/utils/listManage'
 // import { useMusicList } from '@/store/list/hook'
 import { getListMusics, setActiveList } from '@/core/list'
 import ListItem, { ITEM_HEIGHT } from './ListItem'
@@ -307,7 +308,32 @@ const List = forwardRef<ListType, ListProps>(
 
     const activeIndex = usePlayIndex()
     const handlePlay = (index: number) => {
-      void playList(listState.activeListId, index)
+      // 【修复「点我的列表歌曲不播放」】播放器取歌是按「listId + index」去内存列表里拿对象，
+      // 一旦「正在展示的列表」和 `listState.activeListId` 不是同一条、或该列表的内存缓存
+      // 还没灌满（横屏分栏里 openListIdRef 与 activeListId 的写入时序、长按跳转残留等都能造成），
+      // `getList(listId)[index]` 就是 undefined → setPlayMusicInfo(null) 会把播放清空，表现就是
+      // 点了没反应。这里改用**实际装载的列表**（currentListIdRef）并**按歌曲 id** 在其缓存里定位，
+      // 缓存未就绪则先拉一次再定位，确保点哪首播哪首。
+      const listId = currentListIdRef.current || listState.activeListId
+      if (!listId) return
+      const music = listDataRef.current[index]
+      if (!music) {
+        void playList(listId, index)
+        return
+      }
+      const cached = getListMusicSync(listId)
+      if (cached.length) {
+        const cachedIndex = cached.findIndex(m => m.id === music.id)
+        if (cachedIndex >= 0) {
+          void playList(listId, cachedIndex)
+          return
+        }
+      }
+      // 内存缓存里没有这首歌（还没灌入 / 与展示数据不同步）：先把列表拉进内存，再按 id 播。
+      void getListMusics(listId).then((list) => {
+        const i = list.findIndex(m => m.id === music.id)
+        if (i >= 0) void playList(listId, i)
+      }).catch(() => {})
     }
 
     const handleUpdateSelectedList = (newList: LX.List.ListMusics) => {
