@@ -212,6 +212,52 @@ export const scrollOffsetRaf = (
   }
 }
 
+/**
+ * 动态目标版 rAF 滚动：每帧调用 getTo() 重新取终点。
+ *
+ * 用于「入场上升」：行高在动画过程中被实测修正、当前播放行也可能在这一拍推进，
+ * 终点必须每帧跟着变（否则会停在旧目标上，暂停时又没人纠偏 → 高亮行不居中）。
+ * 结束时精确落在最后一次 getTo() 的值上，并把该值回调出去。
+ */
+export const scrollOffsetRafDynamic = (
+  element: ScrollElement<FlatList<any>> | null,
+  from: number,
+  getTo: () => number,
+  duration = 300,
+  fn: (to: number) => void = noop,
+  ease: (p: number) => number = (p: number) => p,
+): Noop => {
+  if (element == null) {
+    fn(getTo())
+    return noop
+  }
+  const total = Math.max(duration, 1)
+  let rafId = 0
+  let startTs = 0
+  let done = false
+  const step = (ts: number) => {
+    if (!startTs) startTs = ts
+    const p = Math.min(1, (ts - startTs) / total)
+    const to = getTo()
+    if (p >= 1) {
+      rafId = 0
+      done = true
+      element.scrollToOffset({ offset: to, animated: false })
+      fn(to)
+      return
+    }
+    element.scrollToOffset({ offset: from + (to - from) * ease(p), animated: false })
+    rafId = requestAnimationFrame(step)
+  }
+  rafId = requestAnimationFrame(step)
+  return () => {
+    if (done) return
+    done = true
+    if (rafId) cancelAnimationFrame(rafId)
+    rafId = 0
+  }
+}
+
 export const scrollTo = (
   element: ScrollElement<FlatList<any>>,
   info: NativeSyntheticEvent<NativeScrollEvent>['nativeEvent'],
