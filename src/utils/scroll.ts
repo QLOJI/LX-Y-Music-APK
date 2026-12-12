@@ -163,6 +163,55 @@ export const scrollToRaf = (
   }
 }
 
+/**
+ * 不依赖 onScroll 快照的 rAF 逐帧滚动：从 from 直接缓动到 to。
+ * 供「进入歌词页上升动画」这类首帧还没有 scroll info、且需要精确控制起点/曲线
+ * （offset 从 0 起）的场景使用。终点由调用方保证在可滚范围内。
+ */
+export const scrollOffsetRaf = (
+  element: ScrollElement<FlatList<any>> | null,
+  from: number,
+  to: number,
+  duration = 300,
+  fn = noop,
+  ease: (p: number) => number = (p: number) => p,
+): Noop => {
+  if (element == null) {
+    fn()
+    return noop
+  }
+  const change = to - from
+  if (!change) {
+    element.scrollToOffset({ offset: to, animated: false })
+    fn()
+    return noop
+  }
+  const total = Math.max(duration, 1)
+  let rafId = 0
+  let startTs = 0
+  let done = false
+  const step = (ts: number) => {
+    if (!startTs) startTs = ts
+    const p = Math.min(1, (ts - startTs) / total)
+    if (p >= 1) {
+      rafId = 0
+      done = true
+      element.scrollToOffset({ offset: to, animated: false })
+      fn()
+      return
+    }
+    element.scrollToOffset({ offset: from + change * ease(p), animated: false })
+    rafId = requestAnimationFrame(step)
+  }
+  rafId = requestAnimationFrame(step)
+  return () => {
+    if (done) return
+    done = true
+    if (rafId) cancelAnimationFrame(rafId)
+    rafId = 0
+  }
+}
+
 export const scrollTo = (
   element: ScrollElement<FlatList<any>>,
   info: NativeSyntheticEvent<NativeScrollEvent>['nativeEvent'],
