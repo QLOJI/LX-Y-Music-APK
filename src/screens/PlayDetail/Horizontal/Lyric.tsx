@@ -8,7 +8,7 @@ import {
   type LayoutChangeEvent, TouchableOpacity,
   PanResponder, Animated, Easing,
 } from 'react-native'
-import { type Line, useLrcPlay, useLrcSet, useLrcWordsMap } from '@/plugins/lyric'
+import { type Line, useLrcPlay, useLrcSet, useLrcWordsMap, findLineIndexByTime } from '@/plugins/lyric'
 import type { LxLyricWord } from '@/plugins/lxLyricPlayer'
 import { createStyle } from '@/utils/tools'
 import { updateSetting } from '@/core/common'
@@ -216,6 +216,9 @@ const wait = async() => new Promise((resolve) => setTimeout(resolve, 100))
 export default () => {
   const safeAreaBottom = useSafeAreaBottom()
   const lyricLines = useLrcSet()
+  // 首跳定位用的行表镜像：handleContentSizeChange 是 useCallback([])，读不到最新的 lyricLines。
+  const lyricLinesRef = useRef(lyricLines)
+  lyricLinesRef.current = lyricLines
   const { line } = useLrcPlay()
   // 播放态（暂停/停止即 false）：暂停时彻底停掉下面的每帧滚动循环（详见循环 effect 的说明）。
   const isPlay = useIsPlay()
@@ -997,11 +1000,24 @@ export default () => {
     if (!pendingInitialScrollRef.current) return
     pendingInitialScrollRef.current = false
     isPauseScrollRef.current = false
-    // 进入/切歌：立即无动画定位到【引擎当前高亮行】，让歌词与封面同步出现，
-    // 避免“从顶部慢慢滚到中间”造成的加载慢观感（对齐竖屏实现）。
-    handleScrollToActiveRef.current(Math.max(0, latestLineRef.current), true)
-    // 等原生滚动落定一帧再显形：避免「显形瞬间仍停在顶部、随后才居中」的可见跳动。
-    requestAnimationFrame(() => { markInitialPositioned() })
+    // 首跳目标：**优先用进度条时间推导当前行**。进入详情页的瞬间引擎行可能还是 0（重锚窗口），
+    // 拿它当目标会把首跳打到第 0 行 → 先露第一行再跳到当前行（用户报的「进入时从第一行跳」）。
+    // 进度条（nowPlayTime）在进入时就是准的。
+    let target = Math.max(0, latestLineRef.current)
+    const sec = playerState.progress.nowPlayTime
+    if (Number.isFinite(sec) && sec > 0 && lyricLinesRef.current.length) {
+      const i = findLineIndexByTime(lyricLinesRef.current, sec * 1000)
+      if (i >= 0) target = i
+    }
+    handleScrollToActiveRef.current(target, true)
+    // 显形延到「原生滚动真正落地」之后（双帧）：单帧 rAF 仍可能抢在 scrollToOffset 落点之前，
+    // 露出一帧第 0 行。第二帧再定位一次 + 再显形，确保露出的第一帧就在当前行。
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        handleScrollToActiveRef.current(target, true)
+        markInitialPositioned()
+      })
+    })
     // 布局（spaceComponent / 行高）可能尚未完成，150ms 后再次精确回正确保高亮行居中。
     scheduleRecentreRef.current()
   }, [markInitialPositioned])
@@ -1078,20 +1094,31 @@ export default () => {
     [listHeight],
   )
 
+  // 占位显示的当前行：**优先进度条推导**。引擎行在进入详情页的瞬间可能还是 0（重锚窗口），
+  // 用它会让占位先画第一行、再切到当前行（看起来就是「从第一行跳」）。进度条进入时即准。
+  const placeholderLine = (() => {
+    const sec = playerState.progress.nowPlayTime
+    if (Number.isFinite(sec) && sec > 0 && lyricLines.length) {
+      const i = findLineIndexByTime(lyricLines, sec * 1000)
+      if (i >= 0) return i
+    }
+    return line
+  })()
+
   return (
     <View style={[styles.container, { paddingBottom: safeAreaBottom }]} {...panResponder.panHandlers}>
       {/* 【进入即到位】首跳定位落地前，先用「当前行静态占位」把它居中画出来（复用同一行
           渲染器 → 位置/样式/逐字都与列表一致），避免透明度门控期间那块「空白 + 闪一下」。
           定位落地后 FlatList 显形、占位卸载，两者显示同一行同一位置 → 无缝衔接。 */}
-      {!initialPositioned && line >= 0 && lyricLines[line] ? (
+      {!initialPositioned && placeholderLine >= 0 && lyricLines[placeholderLine] ? (
         <View
           pointerEvents="none"
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, justifyContent: 'center', alignItems: 'center' }}
         >
           <LrcLine
-            line={lyricLines[line]}
-            lineNum={line}
-            activeLine={line}
+            line={lyricLines[placeholderLine]}
+            lineNum={placeholderLine}
+            activeLine={placeholderLine}
             onLayout={() => {}}
             onPress={() => {}}
             wordsByIndex={wordsByIndex}
