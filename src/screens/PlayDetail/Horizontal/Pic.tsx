@@ -5,6 +5,7 @@ import { usePlayerMusicInfo, useIsPlay, usePlayMusicInfo } from '@/store/player/
 import CoverLongPressMenu, { type CoverLongPressMenuType } from '@/screens/PlayDetail/components/CoverLongPressMenu'
 import AndroidCdDisc from '@/screens/PlayDetail/components/AndroidCdDisc'
 import { useWindowSize } from '@/utils/hooks'
+import { scaleSizeH } from '@/utils/pixelRatio'
 import { createStyle } from '@/utils/tools'
 import { shadow } from '@/utils/shadow'
 import { HEADER_HEIGHT } from './components/Header'
@@ -39,6 +40,25 @@ const SPIN_CYCLE_DURATION = 25000
 // 由 scripts/sim-cover-shape.js 的 invariant 4 与跨文件比对钉住。
 const SQUARE_RADIUS = 4
 
+/**
+ * 首帧封面容器可用高度估算（与后续 onLayout 实测同口径）。
+ * 左栏高 = 窗口高 - 状态栏 - 左栏 paddingBottom，再减去 Header、Player 控制行、
+ * 播放信息行与 Player marginBottom。首帧就按这个高度裁剪封面，
+ * 避免先按未裁剪尺寸画一帧、onLayout 拿到 boxH 后再缩小（进入详情页时封面一闪缩放）。
+ */
+const estimateCoverBoxHeight = (winHeight: number, statusBarHeight: number) => {
+  const leftPaddingBottom = scaleSizeH(10)
+  // ControlBtn 行高：按钮边长 BTN_WIDTH * 1.1 + 上下 paddingVertical 10（StyleSheet 原值，不缩放）
+  const controlRowHeight = BTN_WIDTH * 1.1 + 20
+  // PlayInfo 容器高 26（createStyle 缩放）+ marginVertical 5（未参与缩放）× 2
+  const playInfoHeight = scaleSizeH(26) + 10
+  const playerMarginBottom = scaleSizeH(18)
+  return Math.max(
+    0,
+    winHeight - statusBarHeight - leftPaddingBottom - HEADER_HEIGHT - controlRowHeight - playInfoHeight - playerMarginBottom,
+  )
+}
+
 export default memo(({ componentId }: { componentId: string }) => {
   const musicInfo = usePlayerMusicInfo()
   // 【第 21 轮·优化 2】封面长按菜单（下载歌曲 / 下载封面）。
@@ -70,13 +90,24 @@ export default memo(({ componentId }: { componentId: string }) => {
   const handleCoverError = useCallback(() => {
     setLoadError(true)
   }, [])
-  // 封面所在左栏的可用高度（实测）。封面直径不得超过它，否则会被容器裁掉，
+  // 封面所在左栏的可用高度。封面直径不得超过它，否则会被容器裁掉，
   // 表现为「封面比例异常 / 圆形被切成椭圆」——这正是本次要修的问题之一。
-  const [boxH, setBoxH] = useState(0)
+  // 首帧（以及旋转 / 状态栏高度变化后的首帧）直接用解析估算值，不等 onLayout 实测：
+  // 旧实现首帧 boxH=0 → 上限 Infinity → 先按未裁剪尺寸画一帧，onLayout 后立刻缩小，
+  // 就是进入播放详情页时封面那一下「缩放」。实测值只在和估算相差 >2pt 时才覆盖
+  // （估算已镜像布局常量，正常误差远小于该阈值），避免二次校准再引发一次尺寸跳动。
+  const estimatedBoxH = estimateCoverBoxHeight(winHeight, statusBarHeight)
+  const [measuredBoxH, setMeasuredBoxH] = useState<{ key: number, height: number } | null>(null)
+  const boxH = measuredBoxH && measuredBoxH.key === estimatedBoxH ? measuredBoxH.height : estimatedBoxH
   const handleBoxLayout = useCallback((e: LayoutChangeEvent) => {
     const h = e.nativeEvent.layout.height
-    if (h > 0 && Math.abs(h - boxH) > 0.5) setBoxH(h)
-  }, [boxH])
+    if (h <= 0) return
+    if (Math.abs(h - estimatedBoxH) <= 2) return
+    setMeasuredBoxH(prev => {
+      if (prev && prev.key === estimatedBoxH && Math.abs(prev.height - h) <= 2) return prev
+      return { key: estimatedBoxH, height: h }
+    })
+  }, [estimatedBoxH])
   const isCoverSpin = useSettingValue('playDetail.isCoverSpin')
   const coverShape = useSettingValue('playDetail.style.coverShape')
   // 方形封面强制不旋转（与竖屏 Pic.tsx 同一套语义，见 SettingCoverShape.tsx）。
