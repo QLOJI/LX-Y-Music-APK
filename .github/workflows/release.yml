@@ -17,6 +17,14 @@ jobs:
       - name: Setup Env
         uses: ./.github/actions/setup
 
+      - name: Set build version
+        shell: bash
+        run: |
+          BUILD_VERSION=$(TZ='Asia/Shanghai' date +%Y%m%d)
+          echo "BUILD_VERSION=$BUILD_VERSION" >> $GITHUB_ENV
+          BUILD_VERSION="$BUILD_VERSION" node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version=process.env.BUILD_VERSION;p.versionCode=Number(process.env.BUILD_VERSION);fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+          echo "Building package version: $BUILD_VERSION"
+
       - name: Build Packages
         env:
           DISABLE_SVG: 1
@@ -187,12 +195,13 @@ jobs:
 
       - name: Get package version
         run: |
-          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          PACKAGE_VERSION=$(TZ='Asia/Shanghai' date +%Y%m%d)
           echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_ENV
 
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
+          name: LX-Y-Music-APK
           body_path: ./publish/changeLog.md
           prerelease: false
           draft: false
