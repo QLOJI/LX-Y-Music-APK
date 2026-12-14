@@ -5,7 +5,9 @@ import { useTheme } from '@/store/theme/hook'
 import { playNext, playPrev, togglePlay } from '@/core/player/player'
 // import { scaleSizeW } from '@/utils/pixelRatio'
 import { useIsPlay } from '@/store/player/hook'
-import { BTN_WIDTH } from '../MoreBtn/Btn'
+import { useWindowSize } from '@/utils/hooks'
+import { useStatusbarHeight } from '@/store/common/hook'
+import { CONTROL_ROW_PADDING_V, getHorizontalControlBtnSize } from '../constant'
 import { useButtonRadius } from '@/utils/buttonRadius'
 
 // const WIDTH = scaleSizeW(48)
@@ -58,11 +60,11 @@ const TogglePlayBtn = ({ size }: { size: number }) => {
   )
 }
 
-// 与 lx-music-mobile-1.9.4-master 横屏控制按钮尺寸保持一致：
-// 按钮边长 = BTN_WIDTH * 1.1，图标 = 边长 * 0.7（1.9.4 的实测 height 项最终也收敛到该最小尺寸）。
-const MIN_SIZE = BTN_WIDTH * 1.1
 export default () => {
-  const size = MIN_SIZE
+  const { width: winWidth, height: winHeight } = useWindowSize()
+  const statusBarHeight = useStatusbarHeight()
+  // 严格按 lx-music-mobile-1.9.4-master 横屏控制按钮口径计算边长（含高度/宽度双约束与下限）
+  const size = getHorizontalControlBtnSize(winWidth, winHeight, statusBarHeight)
   return (
     <View style={{ ...styles.content, gap: size * 0.5 }}>
       <PrevBtn size={size} />
@@ -77,7 +79,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     flexShrink: 1,
     flexDirection: 'row',
-    paddingVertical: 10,
+    paddingVertical: CONTROL_ROW_PADDING_V,
     gap: 22,
     // backgroundColor: 'rgba(0,0,0,0.1)',
     alignItems: 'center',
