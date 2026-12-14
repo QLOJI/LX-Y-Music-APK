@@ -1,6 +1,53 @@
 #import "LXSharedIRConvolutionBridge.h"
 #include "LXSharedIRConvolutionKernel.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <dispatch/dispatch.h>
+#include <mutex>
+
+static std::mutex gLXAudioVisualizerMutex;
+static float gLXAudioVisualizerSpectrum[128] = {0};
+static std::atomic<int> gLXAudioVisualizerEnabled{0};
+
+extern "C" void LXAudioVisualizerSetEnabled(int enabled) {
+  int next = enabled ? 1 : 0;
+  int previous = gLXAudioVisualizerEnabled.exchange(next);
+  if (previous == next) return;
+  if (next == 0) {
+    std::lock_guard<std::mutex> lock(gLXAudioVisualizerMutex);
+    for (int i = 0; i < 128; i++) gLXAudioVisualizerSpectrum[i] = 0.0f;
+  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LXAudioVisualizerEnabledChanged" object:nil];
+  });
+}
+
+extern "C" int LXAudioVisualizerIsEnabled(void) {
+  return gLXAudioVisualizerEnabled.load();
+}
+
+extern "C" void LXAudioVisualizerPublish(const float *values, int count) {
+  if (values == nullptr || count <= 0) return;
+  std::lock_guard<std::mutex> lock(gLXAudioVisualizerMutex);
+  int length = std::min(count, 128);
+  for (int i = 0; i < 128; i++) {
+    gLXAudioVisualizerSpectrum[i] = i < length ? values[i] : 0.0f;
+  }
+}
+
+extern "C" int LXAudioVisualizerCopy(float *outValues, int maxCount) {
+  if (outValues == nullptr || maxCount <= 0) return 0;
+  std::lock_guard<std::mutex> lock(gLXAudioVisualizerMutex);
+  int length = std::min(maxCount, 128);
+  for (int i = 0; i < length; i++) {
+    outValues[i] = gLXAudioVisualizerSpectrum[i];
+  }
+  return length;
+}
+
+
+
 @implementation LXSharedIRConvolutionBridge {
   std::unique_ptr<LXSharedDSP::IRConvolutionKernel> _kernel;
 }
