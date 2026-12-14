@@ -9560,3 +9560,196 @@ RCT_EXPORT_MODULE(LXPagerTapView)
 
 @end
 
+#pragma mark - LXAudioVisualizerView（播放详情页音频可视化）
+
+// 频谱数据由 TrackPlayer 音频 Tap 里的 Swift 分析器写入（LXSharedIRConvolutionBridge.mm），
+// 这里只负责按桌面端 AudioVisualizer.vue 的样式把频谱画在屏幕底部。
+extern "C" void LXAudioVisualizerSetEnabled(int enabled);
+extern "C" int LXAudioVisualizerCopy(float *outValues, int maxCount);
+
+static UIColor *LXAudioVisualizerParseColor(NSString *color) {
+  UIColor *fallback = [UIColor colorWithRed:141.0 / 255.0 green:204.0 / 255.0 blue:171.0 / 255.0 alpha:0.20];
+  if (![color isKindOfClass:[NSString class]]) return fallback;
+  NSString *value = [[color stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+  if (value.length == 0) return fallback;
+  if ([value hasPrefix:@"rgb"]) {
+    NSRange open = [value rangeOfString:@"("];
+    NSRange close = [value rangeOfString:@")" options:NSBackwardsSearch];
+    if (open.location == NSNotFound || close.location == NSNotFound || close.location <= open.location) return fallback;
+    NSString *inner = [value substringWithRange:NSMakeRange(open.location + 1, close.location - open.location - 1)];
+    NSArray<NSString *> *parts = [inner componentsSeparatedByString:@","];
+    if (parts.count < 3) return fallback;
+    CGFloat r = [parts[0] doubleValue] / 255.0;
+    CGFloat g = [parts[1] doubleValue] / 255.0;
+    CGFloat b = [parts[2] doubleValue] / 255.0;
+    CGFloat a = parts.count >= 4 ? [parts[3] doubleValue] : 1.0;
+    if (a > 1.0) a = a / 255.0;
+    return [UIColor colorWithRed:MIN(MAX(r, 0), 1)
+                           green:MIN(MAX(g, 0), 1)
+                            blue:MIN(MAX(b, 0), 1)
+                           alpha:MIN(MAX(a, 0), 1)];
+  }
+  if ([value hasPrefix:@"#"]) {
+    NSString *hex = [value substringFromIndex:1];
+    unsigned int raw = 0;
+    NSScanner *scanner = [NSScanner scannerWithString:hex];
+    if ([scanner scanHexInt:&raw]) {
+      if (hex.length == 6) {
+        return [UIColor colorWithRed:((raw >> 16) & 0xFF) / 255.0
+                               green:((raw >> 8) & 0xFF) / 255.0
+                                blue:(raw & 0xFF) / 255.0
+                               alpha:1.0];
+      }
+      if (hex.length == 8) {
+        // CSS #RRGGBBAA
+        return [UIColor colorWithRed:((raw >> 24) & 0xFF) / 255.0
+                               green:((raw >> 16) & 0xFF) / 255.0
+                                blue:((raw >> 8) & 0xFF) / 255.0
+                               alpha:(raw & 0xFF) / 255.0];
+      }
+    }
+  }
+  return fallback;
+}
+
+@interface LXAudioVisualizerView : UIView
+@property (nonatomic, assign) BOOL visualizerActive;
+@property (nonatomic, strong) UIColor *barColor;
+- (void)setColorString:(NSString *)colorString;
+@end
+
+@implementation LXAudioVisualizerView {
+  CADisplayLink *_displayLink;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  self = [super initWithFrame:frame];
+  if (self != nil) {
+    self.backgroundColor = [UIColor clearColor];
+    self.opaque = NO;
+    self.userInteractionEnabled = NO;
+    self.contentMode = UIViewContentModeRedraw;
+    self.barColor = [UIColor colorWithRed:141.0 / 255.0 green:204.0 / 255.0 blue:171.0 / 255.0 alpha:0.20];
+  }
+  return self;
+}
+
+- (void)setBarColor:(UIColor *)barColor {
+  _barColor = barColor != nil
+    ? barColor
+    : [UIColor colorWithRed:141.0 / 255.0 green:204.0 / 255.0 blue:171.0 / 255.0 alpha:0.20];
+  [self setNeedsDisplay];
+}
+
+- (void)setColorString:(NSString *)colorString {
+  self.barColor = LXAudioVisualizerParseColor(colorString);
+}
+
+- (void)setVisualizerActive:(BOOL)visualizerActive {
+  if (_visualizerActive == visualizerActive) return;
+  _visualizerActive = visualizerActive;
+  [self updateVisualizerDisplayLink];
+}
+
+- (void)updateVisualizerDisplayLink {
+  BOOL shouldRun = _visualizerActive && self.window != nil;
+  if (shouldRun) {
+    if (_displayLink == nil) {
+      _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(handleVisualizerTick:)];
+      [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    }
+  } else if (_displayLink != nil) {
+    [_displayLink invalidate];
+    _displayLink = nil;
+  }
+  LXAudioVisualizerSetEnabled(shouldRun ? 1 : 0);
+}
+
+- (void)handleVisualizerTick:(CADisplayLink *)link {
+  [self setNeedsDisplay];
+}
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  [self updateVisualizerDisplayLink];
+  if (self.window != nil) [self setNeedsDisplay];
+}
+
+- (void)dealloc {
+  [_displayLink invalidate];
+  _displayLink = nil;
+  LXAudioVisualizerSetEnabled(0);
+}
+
+- (void)drawRect:(CGRect)rect {
+  [super drawRect:rect];
+  CGFloat width = self.bounds.size.width;
+  CGFloat height = self.bounds.size.height;
+  if (width <= 0 || height <= 0) return;
+
+  float data[128] = {0};
+  int count = LXAudioVisualizerCopy(data, 128);
+  if (count <= 0) return;
+  for (int i = count; i < 128; i++) data[i] = 0;
+
+  // 与桌面端一致：最大高度为可视区域的 40%
+  CGFloat maxHeight = round(height * 0.4 / 255.0 * 10000.0) / 10000.0;
+  CGFloat barWidth;
+  {
+    CGFloat candidate = (width / 128.0) * 2.5;
+    CGFloat singleWidth = width / 86.0;
+    CGFloat diffWidth = candidate - singleWidth;
+    if (diffWidth > 32.0) barWidth = width / 128.0;
+    else if (diffWidth > 12.0) barWidth = singleWidth;
+    else barWidth = candidate;
+  }
+
+  float frequencyAvg = 0;
+  for (int i = 0; i < 128; i++) {
+    int mult = i / 255;
+    int num = (mult % 2 == 0) ? (i - 255 * mult) : (255 - (i - 255 * mult));
+    float value = num > 90 ? 0 : data[num + 20];
+    frequencyAvg += value * 1.2f;
+  }
+  frequencyAvg /= 128;
+  frequencyAvg *= 1.4f;
+  frequencyAvg /= 255.0f;
+
+  CGContextRef context = UIGraphicsGetCurrentContext();
+  if (context == NULL) return;
+  CGContextSetFillColorWithColor(context, self.barColor.CGColor);
+  CGFloat x = 0;
+  for (int i = 0; i < 128; i++) {
+    if (x > width) break;
+    CGFloat barHeight = (data[i] * frequencyAvg + data[i] * 0.42f) * maxHeight;
+    if (barHeight > 0) {
+      // 底部边界固定对齐 View 底部（即屏幕底部），宽度铺满
+      CGContextFillRect(context, CGRectMake(x, height - barHeight, barWidth, barHeight));
+    }
+    x += barWidth;
+  }
+}
+
+@end
+
+@interface LXAudioVisualizerViewManager : RCTViewManager
+@end
+
+@implementation LXAudioVisualizerViewManager
+
+RCT_EXPORT_MODULE(LXAudioVisualizerView)
+
+- (UIView *)view {
+  return [LXAudioVisualizerView new];
+}
+
+RCT_CUSTOM_VIEW_PROPERTY(color, NSString, LXAudioVisualizerView) {
+  [view setColorString:json ? [RCTConvert NSString:json] : nil];
+}
+
+RCT_CUSTOM_VIEW_PROPERTY(active, BOOL, LXAudioVisualizerView) {
+  view.visualizerActive = json ? [RCTConvert BOOL:json] : NO;
+}
+
+@end
+
