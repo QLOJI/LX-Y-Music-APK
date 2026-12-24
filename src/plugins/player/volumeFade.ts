@@ -2,6 +2,7 @@ import { Platform } from 'react-native'
 import TrackPlayer from 'react-native-track-player'
 import { getNativeFlacState, isNativeFlacActive, setNativeFlacVolume } from './nativeFlac'
 import settingState from '@/store/setting/state'
+import { setNativeVisualizerOutputGain } from '@/utils/nativeModules/soundEffect'
 
 /**
  * 【第 39 轮第 4 条 + 第 41 轮重大 bug 修复 + 第 51 轮需求落地】播放 / 暂停的声音渐入渐出。
@@ -281,6 +282,20 @@ let pauseSeq = 0
  * 只有两条路会写它：本模块的 writeVolume，以及外部直写后的 syncVolumeFadeState。
  */
 let currentVolume = 1
+/** 【第 278 轮】渐入/渐出活跃态订阅：可视化界面据此在暂停按下后仍保持绘制，随音量淡出 */
+const fadeActiveListeners = new Set<(active: boolean) => void>()
+let lastFadeActive = false
+const emitFadeActiveIfChanged = () => {
+  const active = fadeInArmed || fadeTimer != null || fadingOut
+  if (active === lastFadeActive) return
+  lastFadeActive = active
+  for (const listener of fadeActiveListeners) listener(active)
+}
+export const getVolumeFadeActive = () => fadeInArmed || fadeTimer != null || fadingOut
+export const subscribeVolumeFadeActive = (listener: (active: boolean) => void) => {
+  fadeActiveListeners.add(listener)
+  return () => { fadeActiveListeners.delete(listener) }
+}
 
 const clamp01 = (value: number) => Math.min(Math.max(value, 0), 1)
 
@@ -355,6 +370,8 @@ const easeVolume = (progress: number, linear: boolean) => {
 /** 与 plugins/player/utils.ts 的 setVolume 同口径的两个引擎分发（此处不 import 以免成环） */
 const writeVolume = (volume: number): Promise<unknown> => {
   currentVolume = clamp01(volume)
+  // 【第 278 轮】Android 可视化输入增益跟随输出音量（渐入/渐出时频谱柱同步变化）
+  setNativeVisualizerOutputGain(currentVolume)
   if (Platform.OS == 'ios' && isNativeFlacActive()) {
     return setNativeFlacVolume(currentVolume).catch(() => {})
   }
@@ -402,6 +419,7 @@ const stopRamp = () => {
   const resolve = fadeResolve
   fadeResolve = null
   if (resolve != null) resolve()
+  emitFadeActiveIfChanged()
 }
 
 const clearArmTimer = () => {
@@ -467,6 +485,7 @@ const rampVolume = (to: number, durationMs: number): Promise<void> => {
       void writeVolume(next)
       if (step >= steps) stopRamp()
     }, FADE_STEP_MS)
+    emitFadeActiveIfChanged()
   })
 }
 
@@ -487,6 +506,7 @@ const rampVolume = (to: number, durationMs: number): Promise<void> => {
  */
 const beginFadeInArm = (timeoutMs: number) => {
   fadeInArmed = true
+  emitFadeActiveIfChanged()
   armRenewals = 0
   clearArmTimer()
   const generation = ++armGeneration
@@ -506,6 +526,7 @@ const beginFadeInArm = (timeoutMs: number) => {
           return
         }
         fadeInArmed = false
+        emitFadeActiveIfChanged()
         armRenewals = 0
         if (state == 'playing') {
           // 已经在出声、只是没等到事件：补一次由小变大（从压住的 0 起），而不是一记跳回设定值
@@ -638,6 +659,7 @@ export const applyVolumeOnPlayStart = async() => {
   }
   fadeInArmed = false
   clearArmTimer()
+  emitFadeActiveIfChanged()
   await rampVolume(target, duration)
 }
 
@@ -676,6 +698,7 @@ export const fadeOutThenPause = async(pause: () => Promise<unknown> | unknown) =
   }
   const seq = ++pauseSeq
   fadingOut = true
+  emitFadeActiveIfChanged()
   // 【第 63 轮第 2 条】时长按设置现读一次：两处（斜坡 + settleWithin 的上限）必须同值 ——
   // 用两次 readFadeMs 的话，用户在斜坡途中把滑块从 3 拖到 0.5 会让上限缩到比斜坡还短，
   // 第二道闸抢在斜坡前面放行（听感上就是渐出被拦腰砍断）。
@@ -688,6 +711,7 @@ export const fadeOutThenPause = async(pause: () => Promise<unknown> | unknown) =
     await Promise.resolve(pause()).catch(() => {})
   } finally {
     fadingOut = false
+    emitFadeActiveIfChanged()
   }
 }
 
@@ -744,4 +768,6 @@ export const syncVolumeFadeState = (volume: number) => {
   if (typeof volume != 'number' || !Number.isFinite(volume)) return
   stopRamp()
   currentVolume = clamp01(volume)
+  // 【第 278 轮】外部直写音量（音量条 / 重贴音量）同样同步 Android 可视化增益
+  setNativeVisualizerOutputGain(currentVolume)
 }

@@ -89,6 +89,10 @@ export const storageDataPrefix = {
   similarSongsCache: '@similar_songs_cache',
   localAnnouncementId: '@local_announcement_id',
   oneDriveCleanup: '@one_drive_cleanup',
+  // 【第 278 轮】音效自定义预设（均衡器 / 环境混响）持久化键：此前 store/soundEffect.ts 引用了
+  // 这两个不存在的键（undefined）→ AsyncStorage 抛错 → 保存/删除的 await 永远失败、弹窗不关、重复叠加
+  soundEffectEQPresetList: '@sound_effect_eq_preset_list',
+  soundEffectConvolutionPresetList: '@sound_effect_convolution_preset_list',
 } as const
 
 export const storageDataPrefixOld = {
