@@ -326,6 +326,10 @@ private final class GlassInstanceRegistry {
         LXGlassSetNavTransitionFn { active in
             GlassInstanceRegistry.shared.noteNavTransition(active: active != 0)
         }
+        // 【第 268 轮】背景内容变更：放开返回后的冻结帧保持门，立即按新内容重采。
+        LXGlassSetContentChangedFn {
+            GlassInstanceRegistry.shared.noteContentChanged()
+        }
     }
 
     /// JS 转场窗口的硬闸期限（窗口 420ms + 余量；每次开窗/续期都重新计时）。
@@ -337,6 +341,15 @@ private final class GlassInstanceRegistry {
         let now = CACurrentMediaTime()
         // JS 的窗口是 420ms；留 180ms 余量盖住最后几拍合成。
         navTransitionGateUntil = active ? now + 0.6 : now + 0.1
+    }
+
+    /// 【第 268 轮】动态背景 / 主题切换等「不依赖滚动的内容变化」：让在屏玻璃放开
+    /// holdFrozenFrameAfterReturn 并复位节流，下一帧就按新内容重采（此前要等用户滑一下）。
+    func noteContentChanged() {
+        for instance in instances.allObjects {
+            guard let glass = instance as? LiquidGlassView else { continue }
+            glass.invalidateContentHold()
+        }
     }
 
     /// 转场开始：这一屏的玻璃从这一刻起停止采景（不暂停渲染，画面保持静止）。
@@ -458,8 +471,23 @@ private final class GlassInstanceRegistry {
         for instance in instances.allObjects {
             guard let glass = instance as? LiquidGlassView, glass.window === window else { continue }
             let base = glass.captureExclusionView ?? (glass.superview as? LiquidGlassEffectView) ?? glass
-            let root = Self.resolveExclusionRoot(base, glassBounds: glass.bounds)
-            if seen.insert(ObjectIdentifier(root)).inserted { roots.append(root) }
+            // 【第 276 轮】从 base 逐级向上收集「够小」的祖先（不超过玻璃外观 + 96pt），
+            // 最后只留最外层的那个：迷你播放器（base=glassHost→container→wrapper）与
+            // Tab 栏（base=bar 容器→wrapper）都能连前景整块藏住；到整屏/列表大容器即停。
+            let maxW = glass.bounds.width + 96
+            let maxH = glass.bounds.height + 96
+            var node: UIView? = base
+            var depth = 0
+            var topmost: UIView?
+            while depth < 4, let cur = node {
+                let b = cur.bounds
+                if b.width <= 1 || b.height <= 1 { break }
+                if b.width > maxW || b.height > maxH { break }
+                topmost = cur
+                node = cur.superview
+                depth += 1
+            }
+            if let root = topmost, seen.insert(ObjectIdentifier(root)).inserted { roots.append(root) }
         }
         return roots.filter { view in !roots.contains { $0 !== view && view.isDescendant(of: $0) } }
     }
@@ -490,7 +518,14 @@ private final class GlassInstanceRegistry {
     /// 不是同一个采样源：返回后第一次横向滑动解锁、第一帧 live 接替时发生换源，用户看到
     /// 就是「玻璃闪一下」。现在冻结帧统一在推页时按 **live 同源**采（见 beginNavigationFreeze），
     /// 返回期间由 holdFrozenFrameAfterReturn 保持，解锁时换的是同源同内容的帧，不再闪。
-    func refreshFrozenFrames() {}
+    /// 【第 272 轮】返回开始（viewWillAppear / JS pop 前刷新钩子）：有待刷新内容的暂停态玻璃
+    /// 立即重排隐藏期补刷（第 170 轮的空实现保留历史见上方注释；这里只补内容刷新，不重采冻结帧）。
+    func refreshFrozenFrames() {
+        for instance in instances.allObjects {
+            guard let glass = instance as? LiquidGlassView else { continue }
+            glass.restartHiddenContentRefreshIfNeeded()
+        }
+    }
 }
 
 final class LiquidGlassView: MTKView {
@@ -587,6 +622,13 @@ final class LiquidGlassView: MTKView {
     /// 都可能把「偏一段」的合成换上去。返回开始那一帧已经按 model 重锁过，内容就是当前
     /// 主界面；不动它就不会有任何偏移。用户一滚动立即解除，回到实时采景。
     private var holdFrozenFrameAfterReturn = false
+    /// 【第 269 轮】冻结/暂停期间背景内容变过（不透明度 / 模糊度 / 动态背景 / 主题切换）：
+    /// 返回时不再保持旧冻结帧，恢复后立即按当前合成重采（否则要等用户轻滑一下才更新）。
+    private var contentRefreshPending = false
+    /// 【第 270 轮】隐藏期刷新冻结帧的调度句柄（新变更到来时取消重排）
+    private var contentRefreshWork: DispatchWorkItem?
+    /// 【第 273 轮】返回后冻结帧保持的限时解封句柄
+    private var frozenHoldReleaseWork: DispatchWorkItem?
 
     /// 【第 162 轮】采景基准尺寸连续多久没变才允许采景。底栏收起/展开由 React 逐帧改
     /// 宽度（布局驱动，presentation 与 model 一致），祖先动画门看不出来；这段时间采进去
@@ -872,6 +914,91 @@ final class LiquidGlassView: MTKView {
         consecutiveUniformFrames = 0
     }
 
+    /// 【第 268~270 轮】背景内容变了（动态背景 / 主题 / 不透明度 / 模糊度切换）。
+    /// - 玻璃可见时：放开「返回后保持冻结帧」并复位节流，下一帧（≤33ms）实时采景；
+    /// - 玻璃正被压栈页盖住（paused，不可见）：返回时硬切新帧会在屏幕上闪一下，改为
+    ///   趁隐藏静默刷新冻结帧（scheduleHiddenContentRefresh），返回后看到的已是新背景。
+    fileprivate func invalidateContentHold() {
+        contentRefreshPending = true
+        consecutiveUniformFrames = 0
+        guard isPaused else {
+            holdFrozenFrameAfterReturn = false
+            lastCaptureAt = 0
+            return
+        }
+        scheduleHiddenContentRefresh()
+    }
+
+    /// 【第 270 轮】隐藏期刷新冻结帧的节拍：背景不透明度/模糊度改完 React 重绘、模糊缓存
+    /// 生成或远程图加载都是异步的，所以拖完滑块后按 0.08/0.35/0.9/1.8s 补刷几拍；期间
+    /// 再有新变更会把整条时间表取消重排（节流/防抖）。玻璃仍 paused 且不可见才动手。
+    private func scheduleHiddenContentRefresh(_ attempt: Int = 0) {
+        contentRefreshWork?.cancel()
+        contentRefreshWork = nil
+        // 【第 272 轮】返回转场开头几拍（0.04~0.35s）加密补刷：越早在转场露出前换好帧越看不到更新
+        let delays: [TimeInterval] = [0.04, 0.1, 0.2, 0.35, 0.6, 0.9, 1.8]
+        guard attempt < delays.count else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.contentRefreshWork = nil
+            guard self.contentRefreshPending, self.isPaused else { return }
+            // 被压栈页覆盖期间视图移出窗口（window == nil）无法采景：继续等下一拍，入窗后由本链/重入窗口钩子接上
+            if self.window == nil {
+                self.scheduleHiddenContentRefresh(attempt + 1)
+                return
+            }
+            self.refreshFrozenFrameWhileHidden()
+            self.scheduleHiddenContentRefresh(attempt + 1)
+        }
+        contentRefreshWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delays[attempt], execute: work)
+    }
+
+    /// 【第 272 轮】返回转场第一拍（重新入窗口 / viewWillAppear 刷新钩子）仍有待刷新内容时，
+    /// 重排隐藏期补刷链：在转场露出玻璃之前把冻结帧换成新背景。
+    fileprivate func restartHiddenContentRefreshIfNeeded() {
+        guard contentRefreshPending, isPaused else { return }
+        scheduleHiddenContentRefresh()
+    }
+
+    /// 压栈页还盖着时静默重采冻结帧：和 refreshFrozenFrame 同一套「复位节流 + 采一帧 +
+    /// 同步 draw，不改 isPaused」，额外临时放行 navigationFrozen / 转场禁采门（压栈期间
+    /// 它们一直按着），采完把 frozenFrameUsesBackdrop 标成 true，返回时按正常冻结帧路径
+    /// 保留它，不再在 resume 那一拍换图。
+    private func refreshFrozenFrameWhileHidden(retry: Int = 0) {
+        guard isPaused, window != nil else { return }
+        let allowWas = allowCaptureDuringTransition
+        allowCaptureDuringTransition = true
+        skipNextCaptureOnce = false
+        holdFrozenFrameAfterReturn = false
+        // 【第 275 轮】走 model 根视图采景：转场中 CABackdrop 按屏幕坐标采样会带上页面位移动画，
+        // 玻璃里背景会左右漂移；根视图渲染 model 层树与转场位移无关，且不触发
+        // drawHierarchy(afterScreenUpdates:true) 的整屏强制提交（push 转场卡顿来源）。
+        forceRootCaptureOnce = true
+        lastCaptureAt = 0
+        freezeCaptureRetryRemaining = 0
+        acceptNextCleanCapture = true
+        forceFreshFirstBackdropCapture = false
+        let revisionBefore = textureRevision
+        captureBackground()
+        frozenFrameUsesBackdrop = true
+        // 采景落地会自增 textureRevision → draw() 的去重呈现自然放行，不必（也不能多写一处）
+        // 复位 hasPresentedFrame（契约钉死恰好 4 处）。
+        let autoCaptureEnabled = autoCapture
+        autoCapture = false
+        draw(bounds)
+        autoCapture = autoCaptureEnabled
+        allowCaptureDuringTransition = allowWas
+        // 【第 277 轮】全局采景名额被别的玻璃先抢走时 captureRootView 直接返回（排队项会在
+        // 下一拍链到来前过期）→ 本实例整轮补刷被饿死（迷你播放器晚于 Tab 栏一步才更新）：
+        // 20ms 后快速重试，直到真采到一帧（textureRevision 变化）或有界次数用尽。
+        if textureRevision == revisionBefore, retry < 6 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                self?.refreshFrozenFrameWhileHidden(retry: retry + 1)
+            }
+        }
+    }
+
     /// Whether to automatically capture superview on each frame.
     /// Set to false for manual control via `captureBackground()`.
     var autoCapture: Bool = true
@@ -999,6 +1126,8 @@ final class LiquidGlassView: MTKView {
         // 移出窗口（本屏被压栈页覆盖）不做任何事：暂停与否由 JS 省电门（paused）唯一决定，
         // 第 61 轮起本类没有任何「自行暂停 / 自行恢复」的记账（见 reentryLiveStartedAt 注释）。
         guard window != nil else { return }
+        // 【第 272 轮】被压栈页盖住期间改过背景/主题（补刷因移出窗口没跑）：重入窗口即重排补刷
+        restartHiddenContentRefreshIfNeeded()
         // 【第 67 轮】重新入层级：CAMetalLayer 上的内容可能随上一次移出窗口一并没掉，
         // 「与上一帧相同 ⇒ 跳过」这个前提在这里不成立 —— 强制下一帧 present 一次
         hasPresentedFrame = false
@@ -1276,6 +1405,19 @@ final class LiquidGlassView: MTKView {
         if waitForScreenSettle {
             awaitingScreenSettleUntil = resumeNow + Self.screenSettleTimeout
         }
+        // 【第 269 轮】暂停/冻结期间背景内容变过（不透明度/模糊度/动态背景/主题）：不保持旧帧、
+        // 撤掉转场禁采门与静默窗，恢复后的第一帧干净采景立即接替（否则要等用户轻滑一下才更新）。
+        // 标记不在这里清：推迟到下一次冻结开始，避免 endNavigationFreeze 在本函数之后又把保持门武装回去。
+        let contentChangedWhilePaused = contentRefreshPending
+        if contentChangedWhilePaused {
+            holdFrozenFrameAfterReturn = false
+            forceRootCaptureOnNextResume = false
+            forceFreshFirstBackdropCapture = false
+            skipNextCaptureOnce = false
+            frozenFrameUsesBackdrop = false
+            awaitingScreenSettleUntil = 0
+            navigationAnimGateUntil = 0
+        }
         reentryLiveStartedAt = resumeNow
         scheduleReentryLiveExpiry()
         lastCaptureHadPartialBlack = false
@@ -1434,6 +1576,8 @@ final class LiquidGlassView: MTKView {
     /// 渲染档（syncRenderFrameRate）同样不动：暂停态与采景档无关，多调一次只是白算。
     func handlePauseForFreeze() {
         // 新的冻结（导航 / 退后台）会重采定格帧，返回后的“保持”不再需要。
+        // 上一轮的内容变更标记也在这次重新定格里消化掉。
+        contentRefreshPending = false
         holdFrozenFrameAfterReturn = false
         forceFreshFirstBackdropCapture = false
         frozenFrameUsesBackdrop = false
@@ -1546,7 +1690,15 @@ final class LiquidGlassView: MTKView {
                 let hiddenRoots = GlassInstanceRegistry.shared.exclusionRoots(in: win).filter { !$0.layer.isHidden }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                for root in hiddenRoots { root.layer.isHidden = true }
+                // 【第 276 轮】layer.render(in:) 不吃 layer.isHidden（iOS ≤26.1 根视图补采时
+                // 迷你播放器的歌名/歌词会被画进背景纹理再折射成重影）：除隐藏外再临时把
+                // 排除根挪出渲染视口，restore 在 commit 之前，屏幕无感。
+                var savedTransforms: [(layer: CALayer, transform: CATransform3D)] = []
+                for root in hiddenRoots {
+                    root.layer.isHidden = true
+                    savedTransforms.append((root.layer, root.layer.transform))
+                    root.layer.transform = CATransform3DConcat(root.layer.transform, CATransform3DMakeTranslation(-100000, 0, 0))
+                }
 
                 // Transform to render the portion of root view under our capture rect:
                 context.scaleBy(x: scaleCoefficient, y: scaleCoefficient)
@@ -1576,7 +1728,10 @@ final class LiquidGlassView: MTKView {
                     capturedIsUniform = self.analyzeCapture(buffer, now: captureStartedAt)
                 }
 
-                for root in hiddenRoots { root.layer.isHidden = false }
+                for item in savedTransforms {
+                    item.layer.transform = item.transform
+                    item.layer.isHidden = false
+                }
                 CATransaction.commit()
             }
         }
@@ -1739,6 +1894,8 @@ final class LiquidGlassView: MTKView {
     func beginNavigationFreeze(recapture: Bool) {
         guard !navigationFrozen else { return }
         // 新的转场接管：返回后的「保持冻结帧」到此结束（本次转场按自己的节奏走）。
+        // 上一轮遗留的内容变更标记也到此为止：本次冻结会按当前内容重新定格。
+        contentRefreshPending = false
         holdFrozenFrameAfterReturn = false
         // 上一屏刚结束的禁采窗口不能挡住这次的定格补采。
         awaitingScreenSettleUntil = 0
@@ -1763,9 +1920,33 @@ final class LiquidGlassView: MTKView {
                 if current is LiquidLensView { insideLens = true; break }
                 view = current.superview
             }
-            if !insideLens { holdFrozenFrameAfterReturn = true }
+            // 【第 269 轮】冻结期间内容变过（背景不透明度 / 模糊度等）：冻结帧已过期，不再保持它 ——
+            // 恢复后立刻重采当前合成，不再等用户轻滑一下。标记留到下一次冻结开始（beginNavigationFreeze /
+            // handlePauseForFreeze）才清：恢复路径可能先于或晚于本函数到达，两边都要看到它。
+            if contentRefreshPending {
+                holdFrozenFrameAfterReturn = false
+                lastCaptureAt = 0
+            } else if !insideLens {
+                holdFrozenFrameAfterReturn = true
+                scheduleFrozenHoldRelease()
+            }
         }
         navigationFrozen = false
+    }
+
+    /// 【第 273 轮】返回结束后的冻结帧保持限时解封：转场 + 0.3s 沉降窗过去后自动放开，
+    /// 由 live 采景自我校正（返回后切 tab / 页面内容变化时不必等用户轻滑才更新；
+    /// 内容未变则重采到的与冻结帧同画面，无可见差异）。
+    private func scheduleFrozenHoldRelease() {
+        frozenHoldReleaseWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.frozenHoldReleaseWork = nil
+            self.holdFrozenFrameAfterReturn = false
+            self.lastCaptureAt = 0
+        }
+        frozenHoldReleaseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     /// App 在目标页 viewDidAppear 时调进来：这一屏的转场已经结束（再等两帧落地）。
