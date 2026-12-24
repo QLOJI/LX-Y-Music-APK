@@ -9,6 +9,7 @@ export interface NativeEqualizerConfig {
 interface NativeSoundEffectModule {
   updateConfig?: (config: SoundEffectConfig) => Promise<void>
   updateEqualizerConfig?: (config: NativeEqualizerConfig) => Promise<void>
+  setVisualizerOutputGain?: (gain: number) => void
 }
 
 const SoundEffectModule = NativeModules.SoundEffectModule as NativeSoundEffectModule | undefined
@@ -18,6 +19,14 @@ const TrackPlayerModule = NativeModules.TrackPlayerModule as {
 
 export const isSoundEffectSupported = (Platform.OS == 'ios' || Platform.OS == 'android') &&
   (typeof SoundEffectModule?.updateConfig == 'function' || typeof SoundEffectModule?.updateEqualizerConfig == 'function')
+
+/** 【第 278 轮·Android】可视化输出增益：渐入/渐出期间频谱柱随输出音量同步变化（对齐 iOS _visualizerOutputGain） */
+export const setNativeVisualizerOutputGain = (gain: number) => {
+  if (Platform.OS != 'android' || typeof SoundEffectModule?.setVisualizerOutputGain != 'function') return
+  try {
+    SoundEffectModule.setVisualizerOutputGain(Math.min(Math.max(Number.isFinite(gain) ? gain : 1, 0), 1))
+  } catch {}
+}
 
 export const updateNativeSoundEffectConfig = async(config: SoundEffectConfig) => {
   if (!isSoundEffectSupported) return
