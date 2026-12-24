@@ -1,5 +1,6 @@
 import state, { type InitState } from './state'
 import { type COMPONENT_IDS } from '@/config/constant'
+import { notifyLiquidGlassContentChanged } from '@/utils/nativeModules/utils'
 
 export default {
   setFontSize(size: number) {
@@ -58,9 +59,12 @@ export default {
     }
   },
   setNavActiveId(id: InitState['navActiveId']) {
+    const changed = state.navActiveId !== id
     state.navActiveId = id
     if (id != 'nav_setting' && id != 'nav_play_history') state.lastNavActiveId = id
     global.state_event.navActiveIdUpdated(id)
+    // 【第 273 轮】切 tab / 切页后玻璃背后的内容变了：放开冻结帧保持并立刻重采
+    if (changed) notifyLiquidGlassContentChanged()
   },
   /**
    * 在不改变 navActiveId 的前提下，重新广播一次「当前导航 id」。
@@ -84,6 +88,8 @@ export default {
   setBgPic(pic: string | null) {
     state.bgPic = pic
     global.state_event.bgPicUpdated(pic)
+    // 【第 268 轮】动态背景切换：立刻放开液态玻璃的「返回后冻结帧」保持并重采，不等用户滑动
+    notifyLiquidGlassContentChanged()
   },
   setSourceNames(names: InitState['sourceNames']) {
     state.sourceNames = names
