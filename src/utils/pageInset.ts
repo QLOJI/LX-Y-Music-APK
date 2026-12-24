@@ -18,3 +18,19 @@ export const usePageHorizontalInset = (): number => {
   const { width } = useWindowSize()
   return useMemo(() => Math.max(12, Math.round(width * PAGE_H_INSET_RATIO)), [width])
 }
+
+/** iPad / 宽屏判定阈值：iPhone 最宽 ~430pt，iPad 竖屏 744+、横屏 1024+，不会误伤手机。 */
+export const PAD_LAYOUT_MIN_WIDTH = 700
+
+/**
+ * 【第 264 轮】仅 iPad / 宽屏生效的页面留白：返回屏宽 4% 的左右边距，手机返回 null。
+ * 调用方用 `padInset != null ? { paddingHorizontal: padInset } : null` 覆盖静态样式，
+ * 这样 iPad 各页左基准线统一到屏宽 4%，手机完全走原来的固定 padding（零改动）。
+ */
+export const usePadPageInset = (): number | null => {
+  const { width } = useWindowSize()
+  return useMemo(
+    () => width >= PAD_LAYOUT_MIN_WIDTH ? Math.max(12, Math.round(width * PAGE_H_INSET_RATIO)) : null,
+    [width],
+  )
+}
