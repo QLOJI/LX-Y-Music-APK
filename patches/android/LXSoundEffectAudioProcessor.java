@@ -522,8 +522,9 @@ public final class LXSoundEffectAudioProcessor extends BaseAudioProcessor {
   }
 
   private void processPannerSample(float inputLeft, float inputRight) {
-    // 对应桌面端 PannerNode：rad 每 speed*2ms 转 1°（默认 speed=25 时 20°/s）
-    double phaseStep = (Math.PI / 180.0) * (500.0 / (double) currentPannerSpeed) / (double) sampleRate;
+    // 【第 269 轮】与 iOS 音效环绕引擎对齐：speed 按「圈/分钟」（1~50 → 60s~1.2s 一圈），
+    // 距离用 1/(1+0.45·distance) 衰减（近场 ~0.96、远场 ~0.43），后向衰减下限 0.55、坡度 0.22。
+    double phaseStep = (2.0 * Math.PI * (Math.max(currentPannerSpeed, 1) / 60.0)) / (double) sampleRate;
     double angle = pannerPhase;
     pannerPhase += phaseStep;
     if (pannerPhase >= Math.PI * 2.0) pannerPhase -= Math.PI * 2.0;
@@ -535,12 +536,11 @@ public final class LXSoundEffectAudioProcessor extends BaseAudioProcessor {
     double y = cosAngle * radius;
     double z = cosAngle * radius;
     double distance = Math.sqrt(x * x + y * y + z * z);
-    // Web Audio PannerNode 默认 inverse 距离模型：refDistance=1, rolloffFactor=1
-    float attenuation = distance <= 1.0 ? 1f : (float) (1.0 / distance);
+    float attenuation = (float) (1.0 / (1.0 + 0.45 * distance));
     float normalizedX = (float) Math.max(-1.0, Math.min(1.0, sinAngle));
     float leftGain = attenuation * (float) Math.sqrt(0.5 * (1.0 - normalizedX));
     float rightGain = attenuation * (float) Math.sqrt(0.5 * (1.0 + normalizedX));
-    float backFactor = z > 0 ? Math.max(0.72f, 1f - 0.12f * (float) z) : 1f;
+    float backFactor = z > 0 ? Math.max(0.55f, 1f - 0.22f * (float) z) : 1f;
     float sidePreserve = 0.28f * attenuation;
     int itdSamples = Math.round(Math.abs(normalizedX) * pannerMaxDelaySamples);
 
