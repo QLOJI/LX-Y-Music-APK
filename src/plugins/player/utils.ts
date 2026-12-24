@@ -320,6 +320,8 @@ export const setPause = async() => {
   // 旧链路里图标要等 300ms 渐出跑完、引擎发出 'paused' 才翻，正是用户这轮的投诉。
   // 只翻一次：isPlay 仍是播放态才翻，避免停止 / 错误路径重复发布。
   const wasPlaying = playerState.isPlay
+  const musicIdAtPause = playerState.musicInfo.id
+  const pauseStartedAt = Date.now()
   const token = ++pauseVerifyToken
   if (playerState.isPlay) {
     setIsPlay(false)
@@ -330,17 +332,18 @@ export const setPause = async() => {
   // playStatus.syncNowPlayingState('pause')（用当前显示值发布锁屏基线，替掉「无 elapsed 的暂停发布用过期缓存 → 进度回退」）。
   if (wasPlaying) global.app_event.pause()
   await fadeOutThenPause(pausePlayingEngines)
-  // 【第 278 轮】渐出期间引擎仍在出声、播放头比冻结值多走了 fadeOut 时长：把引擎回拨到冻结位置，
-  // 暂停态引擎 / 界面 / 锁屏三处一致，恢复播放原地继续、不跳。（Android 走 TrackPlayer.seekTo）
-  if (wasPlaying && token == pauseVerifyToken && !playerState.isPlay) {
-    const target = playerState.progress.nowPlayTime
-    if (target > 0 && playerState.musicInfo.id) {
-      void getPositionStamped().then(async(stamped) => {
-        if (token != pauseVerifyToken || playerState.isPlay) return
-        if (Math.abs(stamped.position - target) <= 0.4) return
-        await setCurrentTime(target).catch(() => {})
-      }).catch(() => {})
-    }
+  // 【第 282 轮】渐出时长算数：不再把引擎 seek 回按下暂停那一刻（那会让进度回退 fadeOut 秒、
+  // 锁屏 / 灵动岛 / 通知栏进度回退甚至从头开始）。渐出跑完引擎真正停在哪，暂停进度就结算到哪 ——
+  // 只通知，不 seek；显示时钟 / store / 落盘 / 锁屏基线全部推进到该位置，恢复播放从这里继续。
+  // 两端通用：Android 的 TrackPlayer 在渐出期间自然前进到停下的位置，这里只把 JS 侧同步为该位置。
+  if (wasPlaying && token == pauseVerifyToken && !playerState.isPlay && musicIdAtPause != null && playerState.musicInfo.id == musicIdAtPause) {
+    void getPositionStamped().then((stamped) => {
+      if (token != pauseVerifyToken || playerState.isPlay) return
+      if (playerState.musicInfo.id != musicIdAtPause) return
+      if (Number.isFinite(stamped.position) && stamped.position > 0) {
+        global.app_event.pauseSettled(stamped.position, musicIdAtPause, pauseStartedAt)
+      }
+    }).catch(() => {})
   }
   if (Platform.OS != 'ios') return
   setTimeout(() => {
