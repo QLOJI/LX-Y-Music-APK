@@ -2,7 +2,7 @@
 import { View, StyleSheet, Animated } from 'react-native'
 import { useTheme } from '@/store/theme/hook'
 import ImageBackground from '@/components/common/ImageBackground'
-import { useMemo, useEffect, useRef } from 'react'
+import { useMemo, useEffect, useRef, useState } from 'react'
 import { defaultHeaders } from './common/Image'
 import SizeView from './SizeView'
 import { useBgPic } from '@/store/common/hook'
@@ -10,6 +10,7 @@ import { useBlurredPic } from '@/utils/hooks/useBlurredPic'
 
 import { useSettingValue } from '@/store/setting/hook'
 import { designMotion } from '@/theme/DesignTokens'
+import { notifyLiquidGlassContentChanged } from '@/utils/nativeModules/utils'
 interface Props {
   children: React.ReactNode
   // 进入该页面时，动态背景从底色平滑淡入到完整背景（用于从迷你播放器进入详情页，
@@ -68,15 +69,28 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
     return () => { anim.stop() }
   }, [shouldFade, bgOpacity])
 
-  // 首帧是否延后挂载 children：**仅当确实需要「底色淡入到背景」时**（背景图存在、且首帧
-  // 还画不出模糊图，见 shouldFade）才延后一帧，让背景解码/模糊先开始、内容随后补上。
-  // 背景已就绪（缓存命中 / 无背景图，shouldFade=false）时首帧直接挂载 children ——
-  // 否则会白白空一帧正文，正是「点迷你播放器进入播放详情页闪一下空白」的主因
-  // （Home 与详情页共用同一张背景，缓存命中是常态，此时根本不需要延后）。
+  // 首帧只挂载背景层，页面内容延后一帧再挂载。
+  // 动态/自定义背景是一整屏图片，需要解码 + 高斯模糊（几十毫秒，绘制必须等它算完）；
+  // 若背景与页面内容在同一个 commit 里挂载，这段时间会被“先渲染整个页面”占满，
+  // 期间屏幕上什么都没有，只能看到转场底色（浅色主题是纯白）——即“进入设置 / 详情页闪一下白色”。
+  // 让背景层先挂载，图片解码与模糊能在内容就绪前就开始，内容随后补上，露白窗口明显缩短。
   // SizeView 不受影响（它在 contentComponent 之外），窗口尺寸仍在首帧完成测量。
-  // 正文**首帧立即渲染**（不再延后一帧）：背景层是独立的绝对层，在内容后面淡入，
-  // 内容永远先画出来 —— 彻底消除「点迷你播放器进播放详情页空一帧正文」的闪白/闪屏。
-  // 原先为让背景解码/模糊先开始而把 children 延后一帧挂载，但那一帧正文全空才是闪烁主因。
+  const [contentReady, setContentReady] = useState(false)
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => { setContentReady(true) })
+    return () => { cancelAnimationFrame(raf) }
+  }, [])
+
+  // 【第 273/275 轮】动态背景的预取/模糊缓存是异步的：真实背景图就绪后再通知玻璃重采一次。
+  // 只在「本页挂载后背景外观真的变过（图/模糊度/不透明度）」时才通知：新压栈页面带着
+  // 同一张背景挂载不通知，否则会在 push 转场里触发 Home 玻璃重采造成卡顿。
+  const bgAppearanceKey = `${pic ?? ''}|${BLUR_RADIUS}|${picOpacity}`
+  const initialBgKeyRef = useRef(bgAppearanceKey)
+  useEffect(() => {
+    if (!pic || bgAppearanceKey === initialBgKeyRef.current) return
+    const timer = setTimeout(() => { notifyLiquidGlassContentChanged() }, 60)
+    return () => { clearTimeout(timer) }
+  }, [pic, blurredPicUri, bgAppearanceKey])
 
   const contentComponent = useMemo(() => {
     return (
@@ -117,6 +131,8 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
             // 缓存文件被「清理缓存」删掉等异常情况：回退到原方案（远程图 + blurRadius），
             // 自愈而不会留下一块空白底。
             onError={blurredPicUri ? handleBlurredPicError : undefined}
+            // 【第 273/275 轮】背景图真正加载完成后通知玻璃重采（仅本页挂载后换过背景时才通知）
+            onLoad={pic ? () => { if (bgAppearanceKey !== initialBgKeyRef.current) notifyLiquidGlassContentChanged() } : undefined}
           >
             {pic ? (
               <View
@@ -142,11 +158,11 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
             // 独立负责（designMotion.quick），内容层随转场直接呈现。
           ]}
         >
-          {children}
+          {contentReady ? children : null}
         </Animated.View>
       </View>
     )
-  }, [children, pic, blurredPicUri, handleBlurredPicError, theme, BLUR_RADIUS, picOpacity, shouldFade, bgOpacity, bgLayerColor])
+  }, [children, contentReady, pic, blurredPicUri, handleBlurredPicError, theme, BLUR_RADIUS, picOpacity, shouldFade, bgOpacity, bgLayerColor])
 
   return (
     <>
