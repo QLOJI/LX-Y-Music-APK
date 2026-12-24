@@ -66,6 +66,16 @@ public class SoundEffectModule extends ReactContextBaseJavaModule {
     }
   }
 
+  /** 【第 278 轮】可视化输出增益（0~1）：渐入/渐出时频谱柱随输出音量同步变化 */
+  @ReactMethod
+  public void setVisualizerOutputGain(double gain) {
+    try {
+      LXSoundEffectAudioProcessor.setVisualizerOutputGain((float) gain);
+    } catch (Throwable err) {
+      Log.w(TAG, "setVisualizerOutputGain failed: " + err.getMessage());
+    }
+  }
+
   @ReactMethod
   public void updateEqualizerConfig(ReadableMap config, Promise promise) {
     synchronized (this) {
