@@ -219,7 +219,10 @@ export default memo(({ componentId, active = true, coverRegionHeight = 0 }: { co
   // 自转是匀速线性动画（25s 一整圈），所以任何时刻的相位都能由它**同步**推算出来
   //（readSpinPhase）。不用「回读原生动画值」那条路：那是异步的，会和「切歌 / 关自转时
   // 同步清相位」抢时序 —— 回调晚一拍落地就会把陈旧的相位写回去，恢复时反而跳一下。
-  const phaseAnchorRef = useRef<{ phase: number, at: number } | null>(null)
+  // running = 虚拟相位时钟是否按墙钟继续走：播放中的不可见停法（后台 / 被其它应用界面遮挡 /
+  // 被压栈页盖住 / 切到歌词页）保持 true，恢复时直接接上「本该转到的角度」；
+  // 暂停等冻结停法置 false，恢复从冻结角度继续（第 283 轮·Android）。
+  const phaseAnchorRef = useRef<{ phase: number, at: number, running: boolean } | null>(null)
   // 「无缝续转」相位（0~1）：只由**临时不可见**那条停法写入（见 stopAnimation），
   // 下一次恢复驱动时从该角度接着转，不再按播放位置重锚。
   // 2026-10-02 修的 bug：进评论页 / 歌名 / 专辑页再返回播放详情页，封面会「短暂卡顿」。
@@ -267,6 +270,7 @@ export default memo(({ componentId, active = true, coverRegionHeight = 0 }: { co
   const readSpinPhase = useCallback(() => {
     const anchor = phaseAnchorRef.current
     if (!anchor) return getSpinPhase()
+    if (!anchor.running) return anchor.phase
     const phase = anchor.phase + (Date.now() - anchor.at) / SPIN_CYCLE_DURATION
     return phase - Math.floor(phase)
   }, [getSpinPhase])
@@ -274,46 +278,50 @@ export default memo(({ componentId, active = true, coverRegionHeight = 0 }: { co
   const startAnimation = useCallback((reanchor = true) => {
     if (isAnimating.current || !allowSpin || isUnmounted.current) return
     isAnimating.current = true
-    // 先确保在途动画已被取消（驱动只有「停/起」两态，不是把转速降为 0）。
-    // 用 stopAnimation 回调给出的「当前实际角度」(currentValue) 作为续转起点：无论从暂停 /
-    // 压栈页 / 歌词页 / 切回，都从屏幕上这一刻的角度继续**正向**旋转，绝不回退。
-    // 此前用 recorded（离开时相位）/ getSpinPhase（按播放位置）重锚，二者都可能落后于屏幕
-    // 实际角度 → 恢复瞬间先反向跳一下再正转（用户报的「CD 反向旋转一下再正转」）。
-    // reanchor=false（25s 周期到点的自然续转）：从 0 接上（0°≡360°，无缝）。
-    spinValue.stopAnimation((currentValue) => {
-      if (isUnmounted.current || !isAnimating.current) return
-      resumePhaseRef.current = null
-      // 首次起转从首帧角度接上；其余一律吃「当前实际角度」，保证只正向续转。
-      const from = neverStartedRef.current
-        ? initialPhaseRef.current
-        : (reanchor ? currentValue : 0)
-      neverStartedRef.current = false
-      spinValue.setValue(from)
-      // 相位锚点从这一帧起算：readSpinPhase 之后按「from + 已过时间/周期」推算
-      phaseAnchorRef.current = { phase: from, at: Date.now() }
-      animationRef.current = createAnimation(from)
-      animationRef.current.start(({ finished }) => {
-        if (finished && isAnimating.current && !isUnmounted.current) {
-          isAnimating.current = false
-          startAnimation(false)
-        }
-      })
+    // 【第 283 轮·Android】不再依赖 stopAnimation 回调给的 currentValue 作为续转起点（原生驱动下
+    // 回调值可能滞后 / 停在旧值 —— 恢复瞬间倒转或干脆起不来）。恢复驱动一律按「相位锚点 + 墙钟」
+    // 同步推算：不可见期间虚拟相位时钟一直在走，回来直接接上「本该转到的角度」；
+    // 暂停等冻结停法从冻结角度继续。reanchor=false（25s 周期到点）从 0 接上（0°≡360°）。
+    const anchor = phaseAnchorRef.current
+    const from = neverStartedRef.current
+      ? initialPhaseRef.current
+      : (reanchor ? (anchor != null ? (anchor.running ? readSpinPhase() : anchor.phase) : (resumePhaseRef.current ?? getSpinPhase())) : 0)
+    neverStartedRef.current = false
+    resumePhaseRef.current = null
+    animationRef.current?.stop()
+    animationRef.current = null
+    spinValue.stopAnimation()
+    spinValue.setValue(from)
+    // 相位锚点从这一帧起算：readSpinPhase 之后按「from + 已过时间/周期」推算
+    phaseAnchorRef.current = { phase: from, at: Date.now(), running: true }
+    animationRef.current = createAnimation(from)
+    animationRef.current.start(({ finished }) => {
+      if (finished && isAnimating.current && !isUnmounted.current) {
+        isAnimating.current = false
+        startAnimation(false)
+      }
     })
-  }, [spinValue, createAnimation, allowSpin, getSpinPhase])
+  }, [spinValue, createAnimation, allowSpin, getSpinPhase, readSpinPhase])
 
   const stopAnimation = useCallback(() => {
     if (!isAnimating.current) return
     isAnimating.current = false
-    // 「临时不可见」这条停法（spinVisible=false：被压栈页盖住 / 滑到歌词页）记下
-    // 离开视线那一刻的实际相位，供恢复可见时无缝续转（见 resumePhaseRef 的完整说明）。
-    // 其余停法（暂停、切歌、关自转、卸载）不记：它们各自的恢复语义是「按播放位置重锚」
-    // 或「归零」，吃了这份相位反而会破坏原有语义。
-    if (!spinVisibleRef.current || !isPlayRef.current) resumePhaseRef.current = readSpinPhase()
-    // 锚点作废：驱动停了相位不再推进，留着它会把「停住的这段时间」也算进相位里
-    phaseAnchorRef.current = null
+    const actualPhase = readSpinPhase()
     animationRef.current?.stop()
     animationRef.current = null
     spinValue.stopAnimation()
+    // 【第 283 轮·Android】停法分两类：
+    //  · 仍在播放、只是不可见（退后台 / 被其它应用界面遮挡 / 被压栈页盖住 / 切到歌词页）：
+    //    虚拟相位时钟保持运行（running:true）—— 这段时间照墙钟继续推进，恢复时直接接上
+    //    「本该转到的角度」，不停顿也不回退；
+    //  · 暂停 / 切歌 / 关自转 / 卸载：冻结在当前实际角度（running:false），恢复从这里继续或归零。
+    if (!spinVisibleRef.current && isPlayRef.current) {
+      phaseAnchorRef.current = { phase: actualPhase, at: Date.now(), running: true }
+      resumePhaseRef.current = null
+    } else {
+      phaseAnchorRef.current = { phase: actualPhase, at: Date.now(), running: false }
+      resumePhaseRef.current = actualPhase
+    }
   }, [spinValue, readSpinPhase])
 
   // 启停门控：播放态 × 可见性，任一不满足即取消动画；恢复驱动时由 startAnimation
