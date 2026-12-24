@@ -98,12 +98,20 @@ public final class LXSoundEffectAudioProcessor extends BaseAudioProcessor {
 
   private static volatile boolean visualizerEnabled = false;
   private static volatile float[] visualizerSpectrum = new float[VISUALIZER_BIN_COUNT];
+  /** 【第 278 轮】可视化输出增益（0~1）：与 iOS _visualizerOutputGain 同口径，喂分析器的样本乘当前输出音量（渐入/渐出时频谱柱同步变化） */
+  private static volatile float visualizerOutputGain = 1f;
 
   /**
    * 打开/关闭音频可视化频谱计算，由播放详情页的可视化 View 在可见且播放时开启。
    */
   public static void setVisualizerEnabled(boolean enabled) {
     visualizerEnabled = enabled;
+  }
+
+  public static void setVisualizerOutputGain(float gain) {
+    if (Float.isNaN(gain) || gain < 0f) gain = 0f;
+    else if (gain > 1f) gain = 1f;
+    visualizerOutputGain = gain;
   }
 
   /**
@@ -416,13 +424,14 @@ public final class LXSoundEffectAudioProcessor extends BaseAudioProcessor {
 
     inputBuffer.order(ByteOrder.nativeOrder());
     output.order(ByteOrder.nativeOrder());
+    final float visualizerGain = visualizerEnabled ? visualizerOutputGain : 0f;
     if (encoding == C.ENCODING_PCM_FLOAT) {
       FloatBuffer in = inputBuffer.asFloatBuffer();
       FloatBuffer out = output.asFloatBuffer();
       for (int i = 0; i < frames; i++) {
         float left = in.get();
         float right = in.get();
-        feedVisualizerSample((left + right) * 0.5f);
+        feedVisualizerSample((left + right) * 0.5f * visualizerGain);
         processSample(left, right);
         out.put(processedLeft);
         out.put(processedRight);
@@ -433,7 +442,7 @@ public final class LXSoundEffectAudioProcessor extends BaseAudioProcessor {
       for (int i = 0; i < frames; i++) {
         float left = in.get() / 32768f;
         float right = in.get() / 32768f;
-        feedVisualizerSample((left + right) * 0.5f);
+        feedVisualizerSample((left + right) * 0.5f * visualizerGain);
         processSample(left, right);
         out.put((short) Math.max(-32768, Math.min(32767, Math.round(processedLeft * 32767f))));
         out.put((short) Math.max(-32768, Math.min(32767, Math.round(processedRight * 32767f))));
