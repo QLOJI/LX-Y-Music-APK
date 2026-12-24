@@ -27,6 +27,8 @@ extern "C" BOOL LXGlassNotifyWillFreeze(void);
 extern "C" void LXGlassNotifyFreezeInView(void *view, int recapture);
 extern "C" void LXGlassNotifyScreenSettled(void *view);
 extern "C" void LXGlassNotifyNavTransition(int active);
+// 【第 268 轮】背景内容变了（动态背景 / 主题切换）：放开玻璃「返回后保持冻结帧」，立刻重采当前画面。
+extern "C" void LXGlassNotifyContentChanged(void);
 
 @class SceneDelegate;
 #import <Security/Security.h>
@@ -947,10 +949,21 @@ static void LXInstallRemoteCommandHandlers(void) {
   }];
 }
 
+// 【第 262 轮】自愈重装的节拍：1Hz 心跳每拍都 removeTarget×6 + addTargetWithHandler×6
+// （六次 block 分配）纯属稳态开销。保留自愈、但最多 2s 重装一次 —— 通路被 RNTP 意外
+// 清掉时最坏 2s 内恢复，不再每秒重建。enabled 的写入仍是每拍（显示态/启停态同源不变）。
+static double LXLastRemoteCommandInstallAtMs = -1.0e9;
+
 static void LXSyncRemoteCommandAvailability(void) {
-  // 【第 49 轮】每一拍都幂等重装一次（自愈）：见 LXRemoteCommandTargetTokens 的说明 ——
+  // 【第 49 轮】幂等重装一次（自愈）：见 LXRemoteCommandTargetTokens 的说明 ——
   // 只摘自己上一轮的 token 再重挂，不碰 RNTP 的那一份；没有一次性守卫会把通路锁死。
-  LXInstallRemoteCommandHandlers();
+  // 【第 262 轮】节拍从「每次 apply 都重装」放宽到 2s 一次：通路被 RNTP 意外清掉时
+  // 最坏 2s 内自愈，稳态不再每秒 6 次 removeTarget + 6 次 addTarget（六次 block 分配）。
+  double installNowMs = CACurrentMediaTime() * 1000.0;
+  if (installNowMs - LXLastRemoteCommandInstallAtMs >= 2000.0) {
+    LXInstallRemoteCommandHandlers();
+    LXLastRemoteCommandInstallAtMs = installNowMs;
+  }
 
   MPRemoteCommandCenter *commandCenter = [MPRemoteCommandCenter sharedCommandCenter];
   // 【第 60 轮第 2 条】抑制期（勾选「与其他应用同时播放」）里 Now Playing 缓存**照旧维护**
@@ -1817,6 +1830,8 @@ static void LXClearNowPlayingLyricLines(void) {
     LXNowPlayingLyricIndex = -1;
     LXNowPlayingLyricMusicId = nil;
   }
+  // 【第 262 轮】时间轴清空后按「无歌词」降档（20/10Hz → 10/2Hz）
+  LXUpdateNowPlayingLyricTickRate();
 }
 
 // 【第 124 轮】记录当前时间轴属于哪首歌。JS 在 setNowPlayingLyrics 之前单独调用，
@@ -2088,7 +2103,9 @@ static void LXNowPlayingLyricStep(void) {
     // 「真在播放且没有外推冻结」时写（与上面 1Hz 对表同一组闸门），每拍下限 5s（第 216 轮：
     // 强杀兜底不需要秒级精度，JS 的 pause/stop 边沿另有立即落盘；锁屏亮屏时唤醒减 80%）。
     // 独立成块而不并进上面那段心跳：那一段被契约逐字钉住（lockscreen-tap 的 g1/g3/g7）。
-    if (!paused && !LXNowPlayingClockHold && elapsedRefreshNowMs - LXNowPlayingProgressSavedAtMs >= 5000.0) {
+    // 【第 262 轮】原生落盘 5s → 15s：强杀兜底不需要秒级精度，JS 的 pause/stop 边沿
+  // 另有立即落盘；锁屏播放时少 2/3 的 CFPreferences 周期 I/O 唤醒。
+  if (!paused && !LXNowPlayingClockHold && elapsedRefreshNowMs - LXNowPlayingProgressSavedAtMs >= 15000.0) {
       LXNowPlayingProgressSavedAtMs = elapsedRefreshNowMs;
       // 本函数是 **C 函数**（没有 self）：时长从 Now Playing 缓存取（与喂锁屏同一份）
       double totalDurationSeconds = [LXNowPlayingInfoCache[MPMediaItemPropertyPlaybackDuration] doubleValue];
@@ -2259,7 +2276,16 @@ static void LXStartNowPlayingLyricTimer(void) {
 static void LXUpdateNowPlayingLyricTickRate(void) {
   if (LXNowPlayingLyricTimer == nil) return;
   BOOL active = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
-  double interval = active ? 0.05 : 0.1;
+  // 【第 262 轮】没有歌词时间轴时不需要 20/10Hz：前台位置广播只要 ≥4Hz（250ms 节流），
+  // 锁屏那边只剩 1Hz 对表 + 5s 落盘。无歌词降到前台 10Hz / 后台 2Hz，
+  // 有歌词仍保持 20Hz / 10Hz（换行延迟与灵动岛观感不变）。
+  BOOL hasLyrics = NO;
+  @synchronized (LXLyricLock()) {
+    hasLyrics = LXNowPlayingLyricLines.count > 0;
+  }
+  double interval = active
+    ? (hasLyrics ? 0.05 : 0.1)
+    : (hasLyrics ? 0.1 : 0.5);
   dispatch_source_set_timer(LXNowPlayingLyricTimer,
                             dispatch_time(DISPATCH_TIME_NOW, (int64_t)(interval * NSEC_PER_SEC)),
                             (uint64_t)(interval * NSEC_PER_SEC),
@@ -2370,6 +2396,8 @@ static void LXSetNowPlayingLyricLines(NSArray<NSDictionary *> *lines, NSNumber *
   // 时钟生命周期交给统一守卫：仅播放中运行时（暂停/停止即停钟，避免 20Hz 净唤醒）。
   // 无歌词不影响时钟——时钟还承担前台 4Hz 位置事件（驱动 JS 进度条）。
   LXSyncNowPlayingLyricTimer();
+  // 【第 262 轮】时间轴从「有」变「无」/反过来时，按 hasLyrics 重新选 tick 档
+  LXUpdateNowPlayingLyricTickRate();
 }
 
 // App 转入 inactive（下拉控制中心 / 通知中心 / 锁屏）时补一次强制重绘：
@@ -4158,8 +4186,145 @@ static void LXApplyTimePitchBypassIfNeeded(AVAudioUnitTimePitch *node, float rat
 // 只有「该在播、引擎却停了」才自愈一次，两次之间天然隔着一个周期。
 static const double LXAudioKeepAliveIntervalSeconds = 30.0;
 
+// 【第 263 轮】原生流式 FLAC 路径的频谱分析：与 Swift AVPlayer Tap 的
+// LXAudioVisualizerAnalyzer 同算法（256 点 Blackman 窗 FFT / 60Hz / 128 频段 /
+// 0.8 平滑 / -100..-30dB）。APK 参考实现只接了 AVPlayer Tap；本工程无损档默认走
+// 原生流式引擎，这里补齐数据源，否则 master/flac 档可视化没有柱子。只读 PCM，不改音频输出。
+extern "C" int LXAudioVisualizerIsEnabled(void);
+extern "C" void LXAudioVisualizerPublish(const float *values, int count);
+
+// 【第 267 轮】可视化是否要频谱只看这个本地标记，不再调用 LXAudioVisualizerSetEnabled：
+// 后者会触发 RNTrackPlayer 的 LXAudioVisualizerEnabledChanged 通知 → 给正在播的 AVPlayer
+// 挂 MTAudioProcessingTap（旧 node_modules 补丁即便没重跑也会走这条路）→ 无声音输出。
+// 原生流式引擎的分析开关改吃本标记，AVPlayer 的 Tap 只跟音效开关走。
+static std::atomic<int> LXAudioVisualizerViewWantsData{0};
+static std::atomic<int> LXAudioVisualizerAppIsActive{1};
+static inline BOOL LXAudioVisualizerShouldAnalyze(void) {
+  return LXAudioVisualizerViewWantsData.load(std::memory_order_acquire) != 0 &&
+    LXAudioVisualizerAppIsActive.load(std::memory_order_acquire) != 0;
+}
+
+class LXNativeAudioVisualizerAnalyzer {
+public:
+  LXNativeAudioVisualizerAnalyzer() {
+    const double step = 2.0 * 3.14159265358979323846 / 255.0;
+    float sum = 0;
+    for (int i = 0; i < 256; i++) {
+      const float v = (float)(0.42 - 0.5 * cos(step * i) + 0.08 * cos(2.0 * step * i));
+      window_[i] = v;
+      sum += v;
+    }
+    windowSum_ = sum > 0 ? sum : 1.0f;
+  }
+  void configure(double sampleRate) {
+    sampleRate_ = sampleRate > 0 ? sampleRate : 44100.0;
+    interval_ = (int)(sampleRate_ / 60.0);
+    if (interval_ < 1) interval_ = 1;
+  }
+  void reset() {
+    ringPos_ = 0;
+    sampleCount_ = 0;
+    for (int i = 0; i < 256; i++) ring_[i] = 0;
+    for (int i = 0; i < 128; i++) prevMagnitude_[i] = 0;
+  }
+  // 【第 273 轮】喂入（渲染线程）与 configure/reset（解码线程）互斥：渲染侧 try-lock 不阻塞音频线程
+  bool tryBeginFeed() { return !busy_.exchange(true, std::memory_order_acquire); }
+  void endFeed() { busy_.store(false, std::memory_order_release); }
+  void configureExclusive(double sampleRate) {
+    while (busy_.exchange(true, std::memory_order_acquire)) {}
+    configure(sampleRate);
+    busy_.store(false, std::memory_order_release);
+  }
+  void resetExclusive() {
+    while (busy_.exchange(true, std::memory_order_acquire)) {}
+    reset();
+    busy_.store(false, std::memory_order_release);
+  }
+  void feed(float sample) {
+    ring_[ringPos_] = sample;
+    ringPos_ = (ringPos_ + 1) & 255;
+    sampleCount_ += 1;
+    if (sampleCount_ < interval_) return;
+    sampleCount_ = 0;
+    computeSpectrum();
+  }
+private:
+  void computeSpectrum() {
+    float re[256];
+    float im[256];
+    for (int i = 0; i < 256; i++) {
+      re[i] = ring_[(ringPos_ + i) & 255] * window_[i];
+      im[i] = 0.0f;
+    }
+    performFFT(re, im);
+    float spectrum[128];
+    const float dbRange = maxDb_ - minDb_;
+    const float floorValue = 1e-7f;
+    for (int i = 0; i < 128; i++) {
+      const double magnitude = 2.0 * sqrt((double)(re[i] * re[i] + im[i] * im[i])) / (double)windowSum_;
+      const float smoothed = prevMagnitude_[i] * smoothing_ + (float)magnitude * (1.0f - smoothing_);
+      prevMagnitude_[i] = smoothed;
+      const float clamped = smoothed > floorValue ? smoothed : floorValue;
+      const float db = (float)(20.0 * log10((double)clamped));
+      float value = (db - minDb_) / dbRange * 255.0f;
+      if (value < 0) value = 0; else if (value > 255) value = 255;
+      spectrum[i] = value;
+    }
+    LXAudioVisualizerPublish(spectrum, 128);
+  }
+  static void performFFT(float *re, float *im) {
+    const int n = 256;
+    int j = 0;
+    for (int i = 0; i < n; i++) {
+      if (i < j) {
+        float tr = re[i]; re[i] = re[j]; re[j] = tr;
+        float ti = im[i]; im[i] = im[j]; im[j] = ti;
+      }
+      int bit = n >> 1;
+      while (bit > 0 && (j & bit) != 0) { j ^= bit; bit >>= 1; }
+      j ^= bit;
+    }
+    for (int length = 2; length <= n; length <<= 1) {
+      const double angle = -2.0 * 3.14159265358979323846 / (double)length;
+      const float wRe = (float)cos(angle);
+      const float wIm = (float)sin(angle);
+      const int half = length >> 1;
+      for (int i = 0; i < n; i += length) {
+        float curRe = 1.0f;
+        float curIm = 0.0f;
+        for (int k = 0; k < half; k++) {
+          const int u = i + k;
+          const int v = u + half;
+          const float vr = re[v] * curRe - im[v] * curIm;
+          const float vi = re[v] * curIm + im[v] * curRe;
+          re[v] = re[u] - vr;
+          im[v] = im[u] - vi;
+          re[u] += vr;
+          im[u] += vi;
+          const float nextRe = curRe * wRe - curIm * wIm;
+          curIm = curRe * wIm + curIm * wRe;
+          curRe = nextRe;
+        }
+      }
+    }
+  }
+  float window_[256];
+  float windowSum_ = 1.0f;
+  double sampleRate_ = 44100.0;
+  float ring_[256] = {0};
+  int ringPos_ = 0;
+  int sampleCount_ = 0;
+  int interval_ = 735;
+  float prevMagnitude_[128] = {0};
+  float smoothing_ = 0.8f;
+  float minDb_ = -100.0f;
+  float maxDb_ = -30.0f;
+  std::atomic<bool> busy_{false};
+};
+
 @implementation StreamingFlacPlayerModule {
   std::unique_ptr<LXStreamingPlanarPCMBuffer> _pcmBuffer;
+  LXNativeAudioVisualizerAnalyzer _visualizerAnalyzer;
   std::atomic<int64_t> _renderedFrames;
   std::atomic<bool> _sourceRenderingEnabled;
   std::atomic<bool> _streamFinished;
@@ -4534,6 +4699,15 @@ static void LXRememberAudioSessionCombination(LXAudioSessionCombination combinat
     self.playbackStarted = NO;
     self.currentState = @"buffering";
     [self emitState:@"buffering" position:@(self.lastKnownPosition) duration:@(self.duration)];
+    // 【第 267 轮】弱网兜底：缓冲期没有新帧到达（解码线程卡在 readBytes 等数据 / 流已结束）时
+    // 也要在 20s 后检查一次能否按弱网降档起播，否则会永远停在「缓存中」
+    __weak StreamingFlacPlayerModule *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.5 * NSEC_PER_SEC)), self.renderQueue, ^{
+      StreamingFlacPlayerModule *strongSelf = weakSelf;
+      if (strongSelf == nil) return;
+      if (generation != strongSelf.playbackGeneration || strongSelf.playbackStarted || strongSelf.stopRequested) return;
+      [strongSelf maybeStartPlaybackLocked];
+    });
   });
 }
 
@@ -5466,6 +5640,18 @@ static NSString *LXAudioRouteOutputIdentity(AVAudioSessionRouteDescription *rout
         channelPointers[channel][frame] = fmaxf(fminf(channelPointers[channel][frame], 1.0f), -1.0f);
       }
     }
+
+    // 【第 273 轮】可视化改在渲染回调（真正出声的采样）里喂分析器：频谱节拍与声音同步。
+    // 旧实现在解码侧喂（环形缓冲 ~10s 深，频谱跑在声音前面且随解码成块跳）。
+    if (LXAudioVisualizerShouldAnalyze() && activeChannels > 0 &&
+        _visualizerAnalyzer.tryBeginFeed()) {
+      float *left = channelPointers[0];
+      float *right = activeChannels > 1 ? channelPointers[1] : left;
+      for (NSUInteger sample = 0; sample < (NSUInteger)framesRead; sample++) {
+        _visualizerAnalyzer.feed((left[sample] + right[sample]) * 0.5f);
+      }
+      _visualizerAnalyzer.endFeed();
+    }
   }
 
   _renderedFrames.fetch_add((int64_t)framesRead, std::memory_order_acq_rel);
@@ -5718,6 +5904,7 @@ static const int64_t LXResumeFadeStepMs = 40;
 }
 
 - (void)handleApplicationWillResignActive:(NSNotification *)notification {
+  LXAudioVisualizerAppIsActive.store(0, std::memory_order_release);
   if (self.currentURL.length == 0) return;
   [self schedulePlaybackOutputRestoreWithDelays:@[ @0.08, @0.35 ]];
 }
@@ -5728,6 +5915,7 @@ static const int64_t LXResumeFadeStepMs = 40;
 }
 
 - (void)handleApplicationDidBecomeActive:(NSNotification *)notification {
+  LXAudioVisualizerAppIsActive.store(1, std::memory_order_release);
   // AVPlayer(非无损档) 不经过 StreamingFlacPlayerModule 的 prepareAudioSession；这里也在
   // 回前台补一次 I/O 缓冲偏好（有 applied 缓存，同值不会重写会话）。
   LXApplyPowerAwareIOBufferPolicy();
@@ -5813,10 +6001,10 @@ static const int64_t LXResumeFadeStepMs = 40;
     // 时唯一还在高频转的轮询（歌词时钟早已按播放态 + 熄屏双闸停钟，第 23/42 轮）。
     // 【第 108 轮】等缓冲从「原地 sleep 轮询」改成**条件变量 + 有界等待**：任何一处
     // `_streamCondition` 信号都能立刻醒来（例如 seek / 恢复拍把环腾出空间），没有信号时
-    // 仍按原节拍（暂停 200ms / 播放 30ms）超时醒来 —— **行为与改动前逐字等价，只是不再死睡**。
+    // 仍按原节拍（暂停 200ms / 播放 250ms）超时醒来 —— 环深 10s，补货最多晚 250ms 不会欠载。
     // 现场：多次快速 seek / 拖到 0:00 之后「声音在放、进度条与暂停全失灵、播完不跳歌」。
     [_streamCondition lock];
-    [_streamCondition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:(self.manualPause ? 0.2 : 0.03)]];
+    [_streamCondition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:(self.manualPause ? 0.2 : 0.25)]];
     [_streamCondition unlock];
   }
 }
@@ -6015,6 +6203,9 @@ static const int64_t LXResumeFadeStepMs = 40;
     int64_t completionGeneration = self.playbackGeneration;
     dispatch_async(self.renderQueue, ^{
       if (completionGeneration != self.playbackGeneration) return;
+      // 【第 267 轮】流在「缓存中」期间结束/断流（弱网 EOF、服务器提前收尾）：环里还有已解码
+      // 音频时补一次起播检查，把已有缓冲播出来，绝不静默挂起在「缓存中」
+      if (self.streamError == nil && !self.stopRequested) [self maybeStartPlaybackLocked];
       if (self.streamError == nil && self.downloadCompleted && [self currentQueuedFrameCountLocked] == 0 && !self.stopRequested &&
           !self.seekRequested && !_endedNotificationScheduled.exchange(true, std::memory_order_acq_rel)) {
         self.lastKnownPosition = [self currentPlaybackPositionLocked];
@@ -6588,6 +6779,8 @@ RCT_REMAP_METHOD(getState, getStreamStateWithResolver:(RCTPromiseResolveBlock)re
   self.channels = streamInfo->channels > 0 ? (NSUInteger)streamInfo->channels : 1;
   // 解码侧按源声道数解；引擎图 / 环形缓冲固定立体声（多声道在写入前下混）
   self.outputChannels = 2;
+  _visualizerAnalyzer.configureExclusive(self.sampleRate);
+  _visualizerAnalyzer.resetExclusive();
   self.bitsPerSample = streamInfo->bits_per_sample;
   self.totalSamples = (int64_t)streamInfo->total_samples;
   self.duration = streamInfo->total_samples > 0 && streamInfo->sample_rate > 0
@@ -8090,6 +8283,14 @@ RCT_EXPORT_METHOD(refreshLiquidGlassFrames) {
   });
 }
 
+// 【第 268 轮】背景内容变了（动态背景切换 / 主题切换）：让玻璃放开「返回后保持冻结帧」并立刻重采，
+// 否则不滚动一下的话底栏透过的永远是切换前那张旧背景（用户报的「轻滑一下就更新好了」）。
+RCT_EXPORT_METHOD(notifyLiquidGlassContentChanged) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    LXGlassNotifyContentChanged();
+  });
+}
+
 // 【第 160 轮】JS 转场窗口（beginNavTransitionWindow）：窗口内原生死死按住采景。
 // 只有 JS 知道整段窗口的确切起止，且不受「动画是否可见 / 快照式转场」影响。
 RCT_EXPORT_METHOD(setLiquidGlassNavTransition:(BOOL)active) {
@@ -8237,7 +8438,10 @@ RCT_REMAP_METHOD(getBlurredPic,
                  rejecter:(RCTPromiseRejectBlock)reject) {
   NSString *uri = [uriString isKindOfClass:[NSString class]] ? uriString : @"";
   CGFloat radius = MAX(0, blurRadius.doubleValue);
-  if (uri.length == 0 || radius <= 0) {
+  // 【第 268 轮】模糊度 0 也要落缓存：用户把「背景模糊度」调到 0 时此前整条缓存链路都被跳过
+  //（没有本地图、没有平均色）→ 进详情/设置页先画纯白底再等远程图解码 = 闪白。radius=0 直接
+  // 用原图写入本地缓存并同样算平均色。
+  if (uri.length == 0) {
     resolve(nil);
     return;
   }
@@ -8288,7 +8492,7 @@ RCT_REMAP_METHOD(getBlurredPic,
       return;
     }
 
-    UIImage *blurred = LXBlurredBackgroundImage(image, radius);
+    UIImage *blurred = radius > 0 ? LXBlurredBackgroundImage(image, radius) : image;
     NSData *output = UIImageJPEGRepresentation(blurred, 0.92);
     if (output.length == 0) {
       resolve(nil);
@@ -8321,7 +8525,7 @@ RCT_REMAP_METHOD(getBgPicColor,
                  rejecter:(RCTPromiseRejectBlock)reject) {
   NSString *uri = [uriString isKindOfClass:[NSString class]] ? uriString : @"";
   CGFloat radius = MAX(0, blurRadius.doubleValue);
-  if (uri.length == 0 || radius <= 0) {
+  if (uri.length == 0) {
     resolve(nil);
     return;
   }
@@ -8361,6 +8565,34 @@ RCT_REMAP_METHOD(getBgPicColor,
     }
     resolve(colorHex);
   });
+}
+
+// 【第 268 轮】同步查背景缓存：① 本地缓存图（模糊图 / blur=0 副本）是否已落盘 ② 平均色文件是否已有。
+// 只做一次 stat + 读几十字节文本，供 JS 在 push 前与页面首帧同步拿到 file:// 地址与平均色——
+// 等一次异步桥的 1~2 帧就是「进详情/设置页闪一下白」。
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getCachedBlurredPicSync:(NSString *)uriString blurRadius:(NSNumber *)blurRadius) {
+  NSString *uri = [uriString isKindOfClass:[NSString class]] ? uriString : @"";
+  CGFloat radius = MAX(0, blurRadius.doubleValue);
+  if (uri.length == 0) return nil;
+  NSString *cachePath = LXBlurredBackgroundCachePath(uri, radius);
+  if (cachePath.length == 0) return nil;
+  if (![[NSFileManager defaultManager] fileExistsAtPath:cachePath]) return nil;
+  return [NSURL fileURLWithPath:cachePath].absoluteString;
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getCachedBgPicColorSync:(NSString *)uriString blurRadius:(NSNumber *)blurRadius) {
+  NSString *uri = [uriString isKindOfClass:[NSString class]] ? uriString : @"";
+  CGFloat radius = MAX(0, blurRadius.doubleValue);
+  if (uri.length == 0) return nil;
+  NSString *cachePath = LXBlurredBackgroundCachePath(uri, radius);
+  if (cachePath.length == 0) return nil;
+  NSString *colorPath = LXBlurredBackgroundColorPath(cachePath);
+  if (colorPath.length == 0) return nil;
+  NSString *cachedColor = [NSString stringWithContentsOfFile:colorPath
+                                                   encoding:NSUTF8StringEncoding
+                                                      error:nil];
+  cachedColor = [cachedColor stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  return cachedColor.length > 0 ? cachedColor : nil;
 }
 
 // 当前安装包的版本号（CFBundleShortVersionString，CI 构建时按日期注入，如 20260926）。
@@ -9254,9 +9486,30 @@ static NSArray *LXPagerControllers(UIView *pager) {
   return nil;
 }
 
+// 【第 262 轮】类名判定缓存：原先每 150ms/每个节点都 NSStringFromClass + containsString，
+// 整棵窗口树 6.7 次/秒地构造字符串，是纯空闲开销。找到过一次 PagerView 后记住 Class，
+// 之后只做指针比较（必要时 isKindOfClass 兜子类）。
+static Class LXPagerCachedClass = Nil;
+static BOOL LXPagerHealFoundInLastWalk = NO;
+
+static BOOL LXPagerViewMatchesClass(UIView *view) {
+  if (LXPagerCachedClass != Nil) {
+    if (object_getClass(view) == LXPagerCachedClass) return YES;
+    return [view isKindOfClass:LXPagerCachedClass];
+  }
+  if ([NSStringFromClass(view.class) containsString:@"RNCPagerView"]) {
+    LXPagerCachedClass = view.class;
+    return YES;
+  }
+  return NO;
+}
+
 static void LXPagerHealWalk(UIView *view, NSInteger depth) {
   if (view == nil || depth > 30) return;
-  if ([NSStringFromClass(view.class) containsString:@"RNCPagerView"]) LXPagerHealOneView(view);
+  if (LXPagerViewMatchesClass(view)) {
+    LXPagerHealOneView(view);
+    LXPagerHealFoundInLastWalk = YES;
+  }
   for (UIView *sub in view.subviews) LXPagerHealWalk(sub, depth + 1);
 }
 
@@ -9274,18 +9527,60 @@ static void LXPagerHealTick(void) {
   }
   if (window == nil) window = [UIApplication sharedApplication].keyWindow;
   if (window == nil) return;
+  LXPagerHealFoundInLastWalk = NO;
   LXPagerHealWalk(window, 0);
+}
+
+static void LXStopPagerHealTimer(void) {
+  if (LXPagerHealTimer == nil) return;
+  dispatch_source_cancel(LXPagerHealTimer);
+  LXPagerHealTimer = nil;
 }
 
 static void LXStartPagerHealTimer(void) {
   if (LXPagerHealTimer != nil) return;
+  // 【第 271 轮】退后台停表（原 2s 心跳在后台音频常驻期间整夜唤醒），回前台重启
+  static BOOL observersInstalled = NO;
+  if (!observersInstalled) {
+    observersInstalled = YES;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+      LXStopPagerHealTimer();
+    }];
+    [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+      LXStartPagerHealTimer();
+    }];
+  }
   dispatch_queue_t queue = dispatch_queue_create("com.lxmusic.pager.heal", DISPATCH_QUEUE_SERIAL);
   dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
   // 300ms：用户点下去基本察觉不到「这一下没反应」，同时避免高频扫描整棵视图树。
   // 【第 236 轮】150ms：换行 / 连续点击 / 切出画面后都能尽快把 PagerView 重新激活。
+  // 【第 262 轮】按扫描结果动态调速：树里有 PagerView 才用 150ms；没有（绝大多数时间，
+  // 只有播放详情页才有）退到 1s。定时器仍常驻，进详情页后最多 1s 发现并提回 150ms，
+  // 之前的立即重发由 JS 的回前台/回到栈顶/切页失败事件负责。
   dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, (uint64_t)(0.15 * NSEC_PER_SEC), (uint64_t)(0.05 * NSEC_PER_SEC));
   dispatch_source_set_event_handler(timer, ^{
-    dispatch_async(dispatch_get_main_queue(), ^{ LXPagerHealTick(); });
+    // 【第 262 轮】后台 / inactive 不扫也不主队列排队：把定时器降到 2s 一拍（纯记账），
+    // 回前台后第一拍再按「树里有没有 PagerView」提到 150ms/1s。
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+      dispatch_source_set_timer(timer,
+                                dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                                (uint64_t)(2.0 * NSEC_PER_SEC),
+                                (uint64_t)(0.1 * NSEC_PER_SEC));
+      return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      LXPagerHealTick();
+      if (LXPagerHealTimer != nil) {
+        uint64_t interval = LXPagerHealFoundInLastWalk
+          ? (uint64_t)(0.15 * NSEC_PER_SEC)
+          : (uint64_t)NSEC_PER_SEC;
+        dispatch_source_set_timer(LXPagerHealTimer,
+                                  dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval),
+                                  interval,
+                                  (uint64_t)(0.05 * NSEC_PER_SEC));
+      }
+    });
   });
   dispatch_resume(timer);
   LXPagerHealTimer = timer;
@@ -9656,13 +9951,14 @@ static UIColor *LXAudioVisualizerParseColor(NSString *color) {
   if (shouldRun) {
     if (_displayLink == nil) {
       _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(handleVisualizerTick:)];
+      // 【第 272 轮】不设帧率上限：对齐桌面端 rAF 按屏幕刷新率逐帧绘制（原 30~60 区间会被系统降到 30 掉帧）
       [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     }
   } else if (_displayLink != nil) {
     [_displayLink invalidate];
     _displayLink = nil;
   }
-  LXAudioVisualizerSetEnabled(shouldRun ? 1 : 0);
+  LXAudioVisualizerViewWantsData.store(shouldRun ? 1 : 0, std::memory_order_release);
 }
 
 - (void)handleVisualizerTick:(CADisplayLink *)link {
@@ -9678,7 +9974,7 @@ static UIColor *LXAudioVisualizerParseColor(NSString *color) {
 - (void)dealloc {
   [_displayLink invalidate];
   _displayLink = nil;
-  LXAudioVisualizerSetEnabled(0);
+  LXAudioVisualizerViewWantsData.store(0, std::memory_order_release);
 }
 
 - (void)drawRect:(CGRect)rect {
