@@ -75,10 +75,11 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
   // 期间屏幕上什么都没有，只能看到转场底色（浅色主题是纯白）——即“进入设置 / 详情页闪一下白色”。
   // 让背景层先挂载，图片解码与模糊能在内容就绪前就开始，内容随后补上，露白窗口明显缩短。
   // SizeView 不受影响（它在 contentComponent 之外），窗口尺寸仍在首帧完成测量。
-  // 【第 283 轮·Android】安卓首帧不延后内容：此前一律等一帧 rAF 才挂 children，进播放详情页
-  // 首帧只剩背景层 + 返回箭头（闪一下空白页）。这层让位是给 iOS 背景解码慢留的缓冲，
-  // 安卓（尤其模拟器 / 慢机）这一帧肉眼可见 —— 仅 iOS 保留延后，安卓首帧直接渲染内容。
-  const [contentReady, setContentReady] = useState(Platform.OS !== 'android')
+  // 【第 283/284 轮·Android】安卓首帧不延后内容：此前一律等一帧 rAF 才挂 children，进播放详情页
+  // 首帧只剩背景层（闪一下空白页）。这层让位是给 iOS 背景解码慢留的缓冲，安卓（尤其模拟器 /
+  // 慢机）这一帧肉眼可见 —— 仅 iOS 保留延后（contentReady 初值 false），安卓首帧直接渲染内容
+  //（contentReady 初值 true）。⚠️ 条件写不得反：安卓要的是 `=== 'android'`。
+  const [contentReady, setContentReady] = useState(Platform.OS === 'android')
   useEffect(() => {
     if (contentReady) return
     const raf = requestAnimationFrame(() => { setContentReady(true) })
