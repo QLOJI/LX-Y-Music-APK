@@ -122,10 +122,12 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
 
   const showSubscribeButton = useMemo(() => {
     if (info.source === 'wy') return !isWyCreator
-    if (info.source === 'tx') return !!txCookie && !isCreator
-    if (info.source === 'kg') return !!kgCookie && !isCreator
+    // 【第 298 轮】酷狗 / QQ 歌单的爱心不再要求已登录才显示：未登录也显示空心爱心，点击提示先登录
+    // （与网易一致，修「酷狗、QQ 歌单界面没有收藏爱心」）。本人自建歌单仍不显示。
+    if (info.source === 'tx') return !isCreator
+    if (info.source === 'kg') return !isCreator
     return false
-  }, [info.source, isWyCreator, isCreator, txCookie, kgCookie])
+  }, [info.source, isWyCreator, isCreator])
 
   const toggleSubscribe = useCallback(async() => {
     const newSubState = !isSubscribed
@@ -149,6 +151,10 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
       return
     }
     if (info.source === 'tx') {
+      if (!txCookie) {
+        toast('请先登录QQ音乐后再收藏歌单')
+        return
+      }
       try {
         const tid = normalizePlaylistId(info.id)
         await txUserApi.favPlaylist(tid, newSubState)
@@ -174,7 +180,10 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
       return
     }
     if (info.source === 'kg') {
-      if (!kgCookie) return
+      if (!kgCookie) {
+        toast('请先登录酷狗音乐后再收藏歌单')
+        return
+      }
       try {
         if (newSubState) {
           const gcid = String(detailInfo.globalCollectionId ?? '').trim()
@@ -191,6 +200,25 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
             type: 1,
           })
           if (!res.success) throw new Error(res.message || '收藏失败')
+          // 【第 298 轮】乐观更新 store：不等重拉成功，爱心先变红；随后的重拉以平台为准覆盖
+          const already = userState.kg_subscribed_playlists.some(p => p.isCollected && (
+            kgIdCandidates.includes(normalizePlaylistId(p.id)) ||
+            (p.listid != null && kgIdCandidates.includes(normalizePlaylistId(p.listid)))
+          ))
+          if (!already) {
+            setKgSubscribedPlaylists([
+              ...userState.kg_subscribed_playlists,
+              {
+                id: gcid || normalizePlaylistId(info.id),
+                listid: 0,
+                name: detailInfo.name || info.name,
+                cover: detailInfo.imgUrl || info.img || '',
+                songCount: Number(detailInfo.total ?? info.total ?? 0),
+                desc: detailInfo.desc || '',
+                isCollected: true,
+              },
+            ])
+          }
         } else {
           const entry = userState.kg_subscribed_playlists.find(p => {
             if (!p.isCollected) return false
@@ -201,6 +229,13 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
           if (listid == null) throw new Error('未找到已收藏的歌单记录，请先到「酷狗歌单」页刷新后重试')
           const res = await kgUnsubscribePlaylist(kgCookie, Number(listid))
           if (!res.success) throw new Error(res.message || '取消收藏失败')
+          // 【第 298 轮】乐观移除：取消成功立刻去掉条目（爱心变空心），随后的重拉以平台为准
+          setKgSubscribedPlaylists(userState.kg_subscribed_playlists.filter(p => !(
+            p.isCollected && (
+              kgIdCandidates.includes(normalizePlaylistId(p.id)) ||
+              (p.listid != null && kgIdCandidates.includes(normalizePlaylistId(p.listid)))
+            )
+          )))
         }
         // 收藏状态以平台为准：重新拉一次用户歌单（自建 + 收藏）写回 store
         const result = await getKgUserPlaylists(kgCookie)
@@ -221,7 +256,7 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
         toast(`操作失败: ${err?.message ?? err}`)
       }
     }
-  }, [isSubscribed, info, detailInfo, kgCookie, kgIdCandidates])
+  }, [isSubscribed, info, detailInfo, kgCookie, txCookie, kgIdCandidates])
 
   return (
     <>
