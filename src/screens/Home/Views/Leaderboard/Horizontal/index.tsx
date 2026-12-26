@@ -8,6 +8,7 @@ import { getLeaderboardSetting, saveLeaderboardSetting } from '@/utils/data'
 import { getBoardsList } from '@/core/leaderboard'
 import { setNavActiveId } from '@/core/common'
 import PageTopInset from '@/components/common/PageTopInset'
+import { useStatusbarHeight } from '@/store/common/hook'
 import SwipeBackArea from '@/components/common/SwipeBackArea'
 
 // 横屏排行榜页：平台切换与榜单选择已由推荐页的排行榜区块承担，
@@ -15,6 +16,7 @@ import SwipeBackArea from '@/components/common/SwipeBackArea'
 export default () => {
   const musicListRef = useRef<MusicListType>(null)
   const headerBarRef = useRef<HeaderBarType>(null)
+  const statusBarHeight = useStatusbarHeight()
   // 本次挂载期间是否已通过 showBoardDetail 事件处理过一次跳榜请求。
   // 用于抑制「事件 + 挂载兜底」双路径重复 loadList（详见下方 effect 注释）。
   const handledByEventRef = useRef(false)
@@ -57,10 +59,10 @@ export default () => {
       <MusicList
         ref={musicListRef}
         header={
-          <>
+          <View style={{ paddingTop: statusBarHeight }}>
             <PageTopInset />
             <HeaderBar ref={headerBarRef} />
-          </>
+          </View>
         }
       />
       <SwipeBackArea onBack={handleBackToDiscovery} />
