@@ -49,6 +49,14 @@ export default memo(({ componentId }: { componentId: string }) => {
   const layout = useLandscapeLayout()
   const rawCutoutLeft = useCutoutLeft()
   const cutoutLeft = isLandscapeStretch ? 0 : rawCutoutLeft
+  // 【第 286 轮】安卓把大歌词列表挂载延后 150ms（同竖屏 LyricPage 第 219 轮）：整首歌词行
+  // 首帧同步渲染是横屏首帧最重的一块，挪出 push 首帧，进详情页不再闪一下空白页。iOS 首帧即挂。
+  const [lyricReady, setLyricReady] = useState(Platform.OS !== 'android')
+  useEffect(() => {
+    if (lyricReady) return
+    const timer = setTimeout(() => { setLyricReady(true) }, 150)
+    return () => { clearTimeout(timer) }
+  }, [lyricReady])
 
   useEffect(() => {
     setComponentId(COMPONENT_IDS.playDetail, componentId)
@@ -78,10 +86,9 @@ export default memo(({ componentId }: { componentId: string }) => {
     }
   }, [componentId])
 
-  return (
-    <PageContent>
+  const content = (
+    <>
       <AudioVisualizer />
-      <StatusBar />
       <View style={{ ...styles.container, paddingTop: statusBarHeight }}>
         <View style={{ ...styles.left, width: `${layout.leftRatio * 100}%`, marginLeft: cutoutLeft }}>
           <Header componentId={componentId} />
@@ -96,11 +103,15 @@ export default memo(({ componentId }: { componentId: string }) => {
           </View> */}
         </View>
         <View style={{ ...styles.right, width: `${layout.rightRatio * 100}%`, maxWidth: Number.isFinite(layout.lyricMaxWidth) ? layout.lyricMaxWidth : undefined }}>
-          <Lyric />
+          {lyricReady ? <Lyric /> : null}
         </View>
       </View>
-    </PageContent>
+    </>
   )
+  // 安卓去掉嵌套的第二个 PageContent（外层 PlayDetail/index.tsx 已套带 backgroundFadeIn 的那层）：
+  // 嵌套层会再解码/模糊一遍整屏背景、多挂一个 SizeView，安卓首帧更慢。iOS 维持参考工程结构。
+  if (Platform.OS !== 'android') return <PageContent><StatusBar />{content}</PageContent>
+  return content
 })
 
 const styles = createStyle({
