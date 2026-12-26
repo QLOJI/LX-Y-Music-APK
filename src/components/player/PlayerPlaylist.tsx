@@ -45,24 +45,27 @@ const PANEL_HEADER_HEIGHT = 51
 
 const getMusicId = (item: LX.Player.PlayMusic) => ('progress' in item ? item.metadata.musicInfo.id : item.id)
 
-/**
- * 计算 FlatList 的 initialScrollIndex。
- * initialScrollIndex 会把目标行置于可视区顶部，这里回退「半个可视区行数」，
- * 让当前播放歌曲大致居中，与原先 scrollToIndex({ viewPosition: 0.5 }) 的观感一致。
- */
-const getInitialScrollIndex = (list: LX.Player.PlayMusic[], playId: string | null, windowHeight: number) => {
+// 列表视口高度估算：面板高 = windowHeight * 0.5（AnimatedSlideUpPanel 内联写死），减去头部。
+// 实测高度（FlatList onLayout）到位后会再用实测值校正一次。
+const getEstimateListHeight = (windowHeight: number) =>
+  windowHeight * PANEL_HEIGHT_RATIO - scaleSizeH(PANEL_HEADER_HEIGHT)
+
+// 首帧就按这个偏移挂 contentOffset.y：当前行居中；夹在 [0, 最大可滚偏移] 内，短列表不超滚。
+const getInitialScrollOffset = (list: LX.Player.PlayMusic[], playId: string | null, windowHeight: number) => {
   if (!list.length || !playId) return 0
   const activeIndex = list.findIndex(item => getMusicId(item) === playId)
-  if (activeIndex <= 0) return 0
+  if (activeIndex < 0) return 0
   const itemHeight = scaleSizeH(LIST_ITEM_HEIGHT)
-  if (itemHeight <= 0) return 0
-  const visibleHeight = windowHeight * PANEL_HEIGHT_RATIO - PANEL_HEADER_HEIGHT
-  const halfVisibleCount = Math.floor(visibleHeight / itemHeight / 2)
-  return Math.max(0, activeIndex - halfVisibleCount)
+  const visibleHeight = getEstimateListHeight(windowHeight)
+  if (visibleHeight <= 0 || itemHeight <= 0) return 0
+  const maxOffset = Math.max(0, list.length * itemHeight - visibleHeight)
+  const offset = activeIndex * itemHeight + itemHeight / 2 - visibleHeight / 2
+  return Math.min(Math.max(0, offset), maxOffset)
 }
 
 export default forwardRef<PlayerPlaylistType, {}>((props, ref) => {
   const panelRef = useRef<AnimatedSlideUpPanelType>(null)
+  const flatListRef = useRef<FlatList<LX.Player.PlayMusic>>(null)
   const t = useI18n()
   const theme = useTheme()
   const buttonRadius = useButtonRadius()
@@ -76,7 +79,11 @@ export default forwardRef<PlayerPlaylistType, {}>((props, ref) => {
   const playInfo = usePlayInfo()
   const playerListId = playInfo.playerListId
   const { height: windowHeight } = useWindowSize()
-  const [initialIndex, setInitialIndex] = useState(0)
+  // 面板打开瞬间的首帧偏移与后续「实测视口高」校正的基准
+  const [initialOffset, setInitialOffset] = useState(0)
+  const [shownPlayId, setShownPlayId] = useState<string | null>(null)
+  const [listHeight, setListHeight] = useState(0)
+  const [contentHeight, setContentHeight] = useState(0)
   const [isVisible, setIsVisible] = useState(false)
   const listMenuRef = useRef<ListMenuType>(null)
   const musicAddModalRef = useRef<MusicAddModalType>(null)
@@ -148,12 +155,40 @@ export default forwardRef<PlayerPlaylistType, {}>((props, ref) => {
   useImperativeHandle(ref, () => ({
     show() {
       // 面板隐藏时 AnimatedSlideUpPanel 直接 return null，FlatList 每次打开都是全新挂载。
-      // 因此必须在挂载前一次性备好数据与初始滚动位置：若数据/定位留到挂载后再 setState，
-      // 首帧会先渲染上一次残留的列表并停在顶部，随后才被拉到当前播放项 —— 就是「跳一下」。
-      setInitialIndex(getInitialScrollIndex(playlist, playerMusicInfo.id, windowHeight))
+      // 首帧定位必须在挂载前备好：contentOffset 首帧直接落在当前行居中位，不再「先顶部后跳」。
+      setShownPlayId(playerMusicInfo.id)
+      setListHeight(0)
+      setContentHeight(0)
+      setInitialOffset(getInitialScrollOffset(playlist, playerMusicInfo.id, windowHeight))
       setIsVisible(true)
     },
   }), [playlist, playerMusicInfo.id, windowHeight])
+
+  // 列表实测视口高后，用真实可见区把当前行重新居中（估算偏差 ≤ 几十 pt，视觉上是微调）。
+  const handleListLayout = useCallback((e: { nativeEvent: { layout: { height: number } } }) => {
+    const h = Math.round(e.nativeEvent.layout.height)
+    if (h > 0) setListHeight(h)
+  }, [])
+
+  const centeredOffset = useMemo(() => {
+    if (!isVisible || listHeight <= 0 || !shownPlayId) return null
+    const activeIndex = playlist.findIndex(item => getMusicId(item) === shownPlayId)
+    const itemHeight = scaleSizeH(LIST_ITEM_HEIGHT)
+    if (activeIndex < 0 || itemHeight <= 0) return null
+    const totalHeight = contentHeight > 0 ? contentHeight : playlist.length * itemHeight
+    const maxOffset = Math.max(0, totalHeight - listHeight)
+    const offset = activeIndex * itemHeight + itemHeight / 2 - listHeight / 2
+    return Math.round(Math.min(Math.max(0, offset), maxOffset) * 100) / 100
+  }, [isVisible, listHeight, contentHeight, shownPlayId, playlist])
+
+  useEffect(() => {
+    if (centeredOffset == null) return
+    // 实测视口 / 内容高到位后落一次无动画定位：保证停下时当前行正好在视口正中
+    flatListRef.current?.scrollToOffset({ offset: centeredOffset, animated: false })
+  }, [centeredOffset])
+
+  // 挂载前的首帧偏移：每挂一次写一个新对象（安卓 RN 对 contentOffset 按引用去重；同一首歌重开面板时值没变也不跳过）
+  const initialContentOffset = useMemo(() => ({ x: 0, y: initialOffset }), [initialOffset, listHeight])
 
   const { activeIndex, totalCount } = useMemo(() => {
     if (!playlist.length) return { activeIndex: -1, totalCount: 0 }
@@ -339,6 +374,7 @@ export default forwardRef<PlayerPlaylistType, {}>((props, ref) => {
             </TouchableOpacity>
           </View>
           <FlatList
+            ref={flatListRef}
             style={styles.list}
             data={playlist}
             renderItem={renderItem}
@@ -350,9 +386,10 @@ export default forwardRef<PlayerPlaylistType, {}>((props, ref) => {
             removeClippedSubviews={true}
             updateCellsBatchingPeriod={50}
             getItemLayout={getItemLayout}
-            // 挂载首帧就定位到当前播放歌曲，避免「先渲染在顶部、再跳到当前项」。
-            // clamp 到最后一个下标，防止列表比上次打开更短时越界。
-            initialScrollIndex={Math.min(initialIndex, Math.max(0, playlist.length - 1))}
+            // 挂载首帧的偏移就是当前行居中位（不用 initialScrollIndex —— 安卓上它要等布局完才滚，会顿一下）
+            contentOffset={initialContentOffset}
+            onLayout={handleListLayout}
+            onContentSizeChange={(_w, h) => { setContentHeight(Math.round(h)) }}
             contentContainerStyle={listContentStyle}
           />
         </View>

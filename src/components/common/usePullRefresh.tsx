@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Animated,
   Easing,
+  Platform,
+  RefreshControl,
   StyleSheet,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -92,6 +94,9 @@ const usePullRefresh = (
   autoHold: boolean = false,
 ) => {
   const theme = useTheme()
+  const isAndroid = Platform.OS === 'android'
+  // 安卓没有 iOS 的负偏移下拉/停留位：不渲染自绘圆圈、列表不做下移（pullOffset 恒 0）。
+  const androidZero = useRef(new Animated.Value(0)).current
   const progress = useRef(new Animated.Value(0)).current
   // lockHold 专用：滚动偏移（原生映射）与「锁定」开关。
   const scrollY = useRef(new Animated.Value(0)).current
@@ -129,6 +134,9 @@ const usePullRefresh = (
   const refreshingRef = useRef(refreshing)
   const displayRef = useRef(refreshing)
   const sawRefreshingRef = useRef(false)
+  // 【第 285 轮·Android】系统 RefreshControl 的刷新态：用户下拉由原生 onRefresh 触发，
+  // 置位后保持到本轮刷新结束；程序化刷新（refreshing 由外部置 true）不点亮它。
+  const [nativeRefreshing, setNativeRefreshing] = useState(false)
   const [displayRefreshing, setDisplayRefreshing] = useState(refreshing)
   const onRefreshRef = useRef(onRefresh)
   onRefreshRef.current = onRefresh
@@ -179,6 +187,7 @@ const usePullRefresh = (
     lastPullRef.current = 0
     lastStepRef.current = 0
     setDisplayRefreshing(false)
+    setNativeRefreshing(false)
     // 收尾：把刷新态的列表下移（transform）平滑归零。
     // 全程不改滚动偏移、不改 contentInset —— 列表一定回到原位，也不会锁住滑动。
     if (holdAppliedRef.current) {
@@ -241,7 +250,7 @@ const usePullRefresh = (
       }).start()
       // 程序化刷新（切 tab / 首载）：用户没下拉，也要把列表整体下拉 60pt、停住、再自然收回。
       // 用户手动下拉触发的刷新已由 handleScrollEndDrag 拉下（holdAppliedRef = true），跳过。
-      if (holdSpace && autoHold && !holdAppliedRef.current) {
+      if (!isAndroid && holdSpace && autoHold && !holdAppliedRef.current) {
         holdAppliedRef.current = true
         triggerAtRef.current = Date.now()
         const holdValue = lockHold ? holdLock : holdAnim
@@ -286,10 +295,10 @@ const usePullRefresh = (
       hideIndicator()
     }, remain)
     return () => { clearTimer(minTimerRef) }
-  }, [refreshing, progress, hideIndicator, holdSpace, autoHold, lockHold, holdAnim, holdLock, ringPull, restInset])
+  }, [refreshing, progress, hideIndicator, holdSpace, autoHold, lockHold, holdAnim, holdLock, ringPull, restInset, isAndroid])
 
   useEffect(() => {
-    if (!displayRefreshing) {
+    if (!displayRefreshing || isAndroid) {
       spin.stopAnimation()
       spin.setValue(0)
       return
@@ -303,7 +312,7 @@ const usePullRefresh = (
     }))
     anim.start()
     return () => { anim.stop() }
-  }, [displayRefreshing, spin])
+  }, [displayRefreshing, spin, isAndroid])
 
   // 预热锁值：1ms 原生动画把 holdLock 挂到原生驱动。之后松手开锁用 setValue 即时生效
   // （不再等一次 timing 的启动帧）—— 回弹越过 60pt 线的那一帧不会再出现先掉下去、
@@ -335,6 +344,7 @@ const usePullRefresh = (
   }, [restTopValue])
 
   const handleScrollBeginDrag = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (isAndroid) return
     // 拖动开始时不改动 contentInset：在手势进行中改滚动范围会打断 UIKit 的 pan，
     // 表现为「列表滑不动」。inset 只由「触发刷新」和「刷新收尾」两个时刻切换。
     const y = e.nativeEvent.contentOffset.y
@@ -346,9 +356,10 @@ const usePullRefresh = (
     pullRef.current = 0
     lastPullRef.current = 0
     lastStepRef.current = 0
-  }, [learnRestTop])
+  }, [isAndroid, learnRestTop])
 
   const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (isAndroid) return
     const y = e.nativeEvent.contentOffset.y
     lastOffsetRef.current = y
     if (displayRef.current) {
@@ -409,9 +420,10 @@ const usePullRefresh = (
     lastPullRef.current = pull
     progress.stopAnimation()
     progress.setValue(step)
-  }, [progress, holdSpace, learnRestTop, ringPull, lockHold, holdLock, restTopValue, restInset])
+  }, [isAndroid, progress, holdSpace, learnRestTop, ringPull, lockHold, holdLock, restTopValue, restInset])
 
   const handleScrollEndDrag = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (isAndroid) return
     const start = dragStartRef.current
     dragStartRef.current = null
     if (displayRef.current) return
@@ -510,16 +522,17 @@ const usePullRefresh = (
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start()
-  }, [progress, holdAnim, holdSpace, lockHold, restTopValue, ringPull, restInset])
+  }, [isAndroid, progress, holdAnim, holdSpace, lockHold, restTopValue, ringPull, restInset])
 
   const handleMomentumScrollEnd = useCallback(() => {
+    if (isAndroid) return
     if (displayRef.current) return
     pullRef.current = 0
     lastPullRef.current = 0
     lastStepRef.current = 0
     progress.stopAnimation()
     progress.setValue(0)
-  }, [progress])
+  }, [isAndroid, progress])
 
   const dashOffset = displayRefreshing
     ? 0
@@ -606,9 +619,37 @@ const usePullRefresh = (
       : handleScroll
   ), [lockHold, scrollY, handleScroll])
 
+  // 【第 285 轮·Android】安卓没有 bounces：overScrollMode 默认 'auto' 会画边缘蓝色辉光，
+  // 也没有系统回弹，上面那套 iOS 下拉（负偏移 / 橡胶回弹）在安卓上根本不会触发。
+  // 安卓改挂系统 RefreshControl：用户下拉由原生手势触发 onRefresh → 进入 nativeRefreshing，
+  // 等 external refreshing 结束（或兜底计时器到点）再收起；颜色走主题主色。
+  const handleAndroidRefresh = useCallback(() => {
+    // 先点亮原生圆圈：即使当前已有程序化刷新在跑（displayRef=true，直接 return），
+    // 这轮原生下拉的圆圈也会随那轮刷新的收尾（hideIndicator → setNativeRefreshing(false)）一起停。
+    setNativeRefreshing(true)
+    if (displayRef.current) return
+    sawRefreshingRef.current = false
+    clearTimer(fallbackTimerRef)
+    fallbackTimerRef.current = setTimeout(() => {
+      fallbackTimerRef.current = null
+      if (!sawRefreshingRef.current && !refreshingRef.current) hideIndicator()
+    }, FALLBACK_MS)
+    onRefreshRef.current()
+  }, [hideIndicator])
+  const androidRefreshControl = isAndroid
+    ? (
+        <RefreshControl
+          refreshing={nativeRefreshing}
+          onRefresh={handleAndroidRefresh}
+          colors={[theme['c-primary']]}
+          progressBackgroundColor={theme['c-content-background']}
+        />
+      )
+    : undefined
+
   return {
-    indicator,
-    pullOffset,
+    indicator: isAndroid ? null : indicator,
+    pullOffset: isAndroid ? androidZero : pullOffset,
     scrollProps: {
       onScroll,
       onScrollBeginDrag: handleScrollBeginDrag,
@@ -617,6 +658,13 @@ const usePullRefresh = (
       scrollEventThrottle: 16,
       bounces: true,
       // 完全不传 contentInset：滚动范围保持不变，列表才能正常上下滑。
+      ...(isAndroid
+        ? {
+            refreshControl: androidRefreshControl,
+            // 安卓默认 overScrollMode='auto' 的蓝辉光去掉；refreshControl 自带下拉圆圈。
+            overScrollMode: 'never',
+          }
+        : null),
     },
   }
 }
