@@ -118,12 +118,15 @@ export default memo(({ componentId, isHome = false }: { componentId?: string, is
     // 若顶层已是播放详情页，不再重复 push。
     if (ids.length && String(ids[ids.length - 1]?.name) === PLAY_DETAIL_SCREEN) return
     navigatingRef.current = true
-    const currentComponentId = ids[ids.length - 1]?.id
+    // 【第 302 轮】push 目标优先用本实例所在屏的 componentId（Home 传入的活 id）；Android 上
+    // 账本可能残留已销毁的旧 home / 空账本，原写法直接取栈顶 id 可能 push 到失效组件 → 静默
+    // 无反应（「迷你播放器点了没反应」）。未传 componentId 的实例（专辑 / 歌手页）仍回退栈顶 id。
+    const currentComponentId = componentId || ids[ids.length - 1]?.id
     navigations.pushPlayDetailScreen(String(currentComponentId))
     setTimeout(() => {
       navigatingRef.current = false
     }, 600)
-  }, [musicInfo.id])
+  }, [musicInfo.id, componentId])
 
   // 长按左侧封面 → 跳到「我的」页对应列表并定位到正在播放的那一首
   // （对齐参考工程 PlayerBar/Pic 的交互）。只在首页实例生效：专辑页/歌手页等
