@@ -888,7 +888,13 @@ const Main = () => {
   }), [])
 
   return (
-    <View style={styles.container}>
+    // 【第 303 轮】collapsable={false}：阻止 Android RN 的 layout-only 视图扁平化把 Main 这个
+    // flex:1 空样式容器拍扁、把子节点（detailHost，zIndex 1）提升成 Vertical 的直接子节点 ——
+    // 提升后它会与迷你播放器（zIndex 0）同层竞争并胜出：detail 页（我的列表的歌单界面等）
+    // 全屏 transparent 层把落在迷你播放器上的触摸吃掉 →「歌单界面点迷你播放器无反应」。
+    // 不拍扁时 detailHost 只和 Main 内部的 pagerCell / 历史浮层比层级，迷你播放器作为
+    // Vertical 的后继兄弟按顺序盖在 Main 之上，主界面与歌单界面行为一致。
+    <View style={styles.container} collapsable={false}>
       {/* pointerEvents 与「覆盖态隐藏」必须挂在这个普通 <View> 上，绝不能挂在 PagerView 上。
           根因（全部有本地上游源码佐证，2026-10-01 定案）：
           ① RNCViewPager 的原生宿主类是纯 UIView（node_modules/react-native-pager-view/ios/
