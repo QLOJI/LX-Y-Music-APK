@@ -131,6 +131,20 @@ let currentToastId: string | null = null
 // 【第 33 轮第 3 条】每次 toast 的序号：失败重试用它判断「这次请求是不是最新的」，
 // 避免一条过期的提示（比如「正在测试连接...」）在结果提示之后又冒出来。
 let toastSeq = 0
+// 【第 287 轮·Android】系统 Toast 是串行队列：连续 show 会把每条按 SHORT(≈2s) 依次播完，
+// 快速连点播放顺序时旧提示会一条条滞后弹出。这里改成「当前这条 + 最新待播一条」：
+// 展示窗口内的调用只覆盖待播消息（中间态全丢，不排队），当前这条一结束立刻播最新那条。
+const ANDROID_TOAST_SHORT_MS = 2000
+const ANDROID_TOAST_LONG_MS = 3500
+let androidToastBusyUntil = 0
+let androidToastTimer: ReturnType<typeof setTimeout> | null = null
+let androidToastPending: { message: string, duration: 'long' | 'short' } | null = null
+
+const showAndroidToast = (message: string, duration: 'long' | 'short') => {
+  androidToastBusyUntil = Date.now() + (duration === 'long' ? ANDROID_TOAST_LONG_MS : ANDROID_TOAST_SHORT_MS)
+  androidToastPending = null
+  ToastAndroid.show(message, duration === 'long' ? ToastAndroid.LENGTH_LONG : ToastAndroid.LENGTH_SHORT)
+}
 
 export const toast = (
   message: string,
@@ -139,18 +153,24 @@ export const toast = (
 ) => {
   // 跨平台实现：安卓沿用系统 Toast，iOS 用非阻塞 RNN 浮层（避免连续 toast 弹原生 Alert 堆叠导致整页卡死）
   if (Platform.OS === 'android') {
-    let _duration: number
-    switch (duration) {
-      case 'long':
-        _duration = 1
-        break
-      case 'short':
-      default:
-        _duration = 0
-        break
-    }
     if (ToastAndroid && typeof ToastAndroid.show === 'function') {
-      ToastAndroid.show(message, _duration)
+      const now = Date.now()
+      if (now >= androidToastBusyUntil) {
+        if (androidToastTimer != null) {
+          clearTimeout(androidToastTimer)
+          androidToastTimer = null
+        }
+        showAndroidToast(message, duration)
+      } else {
+        androidToastPending = { message, duration }
+        if (androidToastTimer == null) {
+          androidToastTimer = setTimeout(() => {
+            androidToastTimer = null
+            const next = androidToastPending
+            if (next) showAndroidToast(next.message, next.duration)
+          }, androidToastBusyUntil - now + 50)
+        }
+      }
       return
     }
   }
