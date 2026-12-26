@@ -117,10 +117,13 @@ export default forwardRef<SoundEffectPresetSaveModalType, {}>((props, ref) => {
 
 const styles = createStyle({
   content: {
-    gap: 8,
+    // 【第 288 轮】不用 gap：安卓 ScrollView 的 native 测量不计 gap，内容被量短 → 底部输入框
+    // 被裁掉一截（下面圆角消失、上下不对称）。间距改由 label 的 marginBottom 承担（margin 会
+    // 进 native 测量），再留底部余量兜住安卓文字实测高度差（实测约 6dp）。
+    paddingBottom: 8,
   },
   label: {
-    marginBottom: 2,
+    marginBottom: 10,
   },
   input: {
     flexGrow: 1,
