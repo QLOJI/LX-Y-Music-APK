@@ -47,7 +47,10 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
   const bgLayerColor = blurredPicColor ?? theme['c-main-background']
 
   // 仅当“开启背景淡入”且“当前确实有动态/自定义背景”且“首帧画不出背景”时才淡入；否则直接显示。
-  const shouldFade = backgroundFadeIn && !!pic && !hadBlurredPicAtMount
+  // 【第 286 轮】安卓没有原生模糊图缓存（getBlurredPic/getBgPicColor 仅 iOS 实现），blurredPicUri
+  // 恒 null ⇒ 这里恒走白底淡入 200ms：白底并没被挪掉，反而把「白→背景图」拖长 200ms（平板进详情页
+  // 仍闪一下空白）。安卓不淡入：图片解码好即刻上屏。
+  const shouldFade = backgroundFadeIn && !!pic && !hadBlurredPicAtMount && Platform.OS !== 'android'
   // 背景透明度动画：0（底色）→ 1（完整动态背景）。初始值取决于是否淡入。
   const bgOpacity = useRef(new Animated.Value(shouldFade ? 0 : 1)).current
   useEffect(() => {
