@@ -97,10 +97,11 @@ export default forwardRef<InputType, InputProps>(
       [onChangeText],
     )
 
-    // 【第 285 轮·Android】安卓单行 TextInput 在 paddingTop/Bottom 为 0、高度写死时文字贴顶
-    // （预设名称输入框卡在上半部）。安卓改走单行 multiline + textAlignVertical:'center' 让字形
-    // 落在中线；iOS 保持原样。显式传 multiline（多行框）或 onSubmitEditing（回车提交语义）的
-    // 调用方不动。安卓 multiline 默认按行数长高（不吃 height），限到样式高（默认 32）让字形居中。
+    // 【第 285/287 轮·Android】安卓单行 TextInput 在 paddingTop/Bottom 为 0、高度写死时文字贴顶
+    // （预设名称输入框卡在上半部）。用 textAlignVertical:'center' + includeFontPadding:false 让字形
+    // 落在中线；【第 287 轮】不能改 multiline —— 安卓 multiline 会把 TextInput 实际高度缩成单行
+    // 文本高（预设名称输入框少掉一截、下半截显示不全），单行本身高度就是样式高（默认 32）。
+    // iOS 保持原样。显式传 multiline（多行框）或 onSubmitEditing（回车提交语义）的调用方不动。
     const androidCenter = Platform.OS === 'android' && props.multiline == null && props.onSubmitEditing == null
     return (
       <View style={styles.content}>
@@ -108,15 +109,11 @@ export default forwardRef<InputType, InputProps>(
           autoCapitalize="none"
           onChangeText={changeText}
           autoComplete="off"
-          multiline={androidCenter}
           textAlignVertical={androidCenter ? 'center' : undefined}
-          // multiline 下回车默认换行：改 done 并提交即收键盘（单行输入框原行为）
-          returnKeyType={androidCenter ? 'done' : undefined}
-          blurOnSubmit={androidCenter}
           style={StyleSheet.compose(
             {
               ...styles.input,
-              ...(androidCenter ? { maxHeight: styles.input.height } : null),
+              ...(androidCenter ? { includeFontPadding: false, textAlignVertical: 'center' } : null),
               color: theme['c-font'],
               fontSize: setSpText(size),
               // 单行输入框静态高 32（styles.input.height），行内覆盖圆角；调用方 style 仍优先
