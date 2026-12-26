@@ -136,6 +136,10 @@ let toastSeq = 0
 // 展示窗口内的调用只覆盖待播消息（中间态全丢，不排队），当前这条一结束立刻播最新那条。
 const ANDROID_TOAST_SHORT_MS = 2000
 const ANDROID_TOAST_LONG_MS = 3500
+// ⚠️ RN 0.73 的 ToastAndroid 导出的是 SHORT/LONG，没有 LENGTH_SHORT/LENGTH_LONG；
+// 传 undefined 给原生 int 参数会抛 Java 异常（被 exception-handler 接成「Critical Error」页）。
+const ANDROID_TOAST_DURATION_SHORT = 0
+const ANDROID_TOAST_DURATION_LONG = 1
 let androidToastBusyUntil = 0
 let androidToastTimer: ReturnType<typeof setTimeout> | null = null
 let androidToastPending: { message: string, duration: 'long' | 'short' } | null = null
@@ -143,7 +147,7 @@ let androidToastPending: { message: string, duration: 'long' | 'short' } | null 
 const showAndroidToast = (message: string, duration: 'long' | 'short') => {
   androidToastBusyUntil = Date.now() + (duration === 'long' ? ANDROID_TOAST_LONG_MS : ANDROID_TOAST_SHORT_MS)
   androidToastPending = null
-  ToastAndroid.show(message, duration === 'long' ? ToastAndroid.LENGTH_LONG : ToastAndroid.LENGTH_SHORT)
+  ToastAndroid.show(message, duration === 'long' ? ANDROID_TOAST_DURATION_LONG : ANDROID_TOAST_DURATION_SHORT)
 }
 
 export const toast = (
