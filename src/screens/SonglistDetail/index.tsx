@@ -21,9 +21,7 @@ import { pop } from '@/navigation'
 import { Icon } from '@/components/common/Icon'
 import { SvgIcon } from '@/components/common/SvgIcon'
 import Input from '@/components/common/Input'
-import { useIsWyPlaylistSubscribed, useWySubscribedPlaylists, useWyUid } from '@/store/user/hook'
-import wyApi from '@/utils/musicSdk/wy/user'
-import { addWySubscribedPlaylist, removeWySubscribedPlaylist } from '@/store/user/action'
+import { useWySubscribedPlaylists } from '@/store/user/hook'
 
 import { type DetailInfo } from '@/screens/SonglistDetail/Header.tsx'
 import LandscapeDetailLayout from '@/components/LandscapeDetailLayout'
@@ -49,38 +47,6 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
   const buttonRadius = useButtonRadius()
   const statusBarHeight = useStatusbarHeight()
   const playCountText = formatPlayCountText(detailInfo.playCount)
-  const loggedInUserId = useWyUid()
-  const isSubscribed = useIsWyPlaylistSubscribed(info.id)
-
-  const isWyCreator = useMemo(() => {
-    return info.source === 'wy' &&
-      detailInfo.userId &&
-      String(detailInfo.userId) === String(loggedInUserId)
-  }, [info.source, detailInfo.userId, loggedInUserId])
-
-  const showSubscribeButton = useMemo(() => {
-    return info.source === 'wy' && !isWyCreator
-  }, [info.source, isWyCreator])
-
-  const toggleSubscribe = useCallback(() => {
-    const newSubState = !isSubscribed
-    wyApi.subPlaylist(String(info.id), newSubState).then(() => {
-      toast(newSubState ? '收藏成功' : '取消收藏成功')
-      if (newSubState) {
-        addWySubscribedPlaylist({
-          id: info.id,
-          userId: detailInfo.userId as number,
-          name: detailInfo.name,
-          coverImgUrl: detailInfo.imgUrl || '',
-          trackCount: (info.total || 0) as number,
-        })
-      } else {
-        removeWySubscribedPlaylist(info.id)
-      }
-    }).catch((err: any) => {
-      toast(`操作失败: ${err.message}，可能是Cookie已失效，请重新登录`)
-    })
-  }, [isSubscribed, info, detailInfo])
 
   return (
     <>
@@ -129,7 +95,8 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
             <View style={styles.descContainer}>
               {/* 【第 30 轮·图十】歌单简介不再截断成 3 行「...」：整段放进定高的 ScrollView
                   （高度=3 行，见 SONG_LIST_DESC_MAX_HEIGHT），想看全就上下滑（带滚动条提示）。
-                  歌手简介同款，见 ArtistDetail/Header.tsx。 */}
+                  歌手简介同款，见 ArtistDetail/Header.tsx。
+                  【第 285 轮】去掉右侧收藏小爱心（收藏入口在下方 ActionBar）：简介左右边界与歌单名一致。 */}
               <View style={{ flexGrow: 1, flexShrink: 1 }}>
                 <ScrollView
                   nestedScrollEnabled={true}
@@ -141,18 +108,6 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
                   </Text>
                 </ScrollView>
               </View>
-              {showSubscribeButton && (
-                <TouchableOpacity
-                  style={[
-                    styles.subscribeButton,
-                    // 无固定高度：以图标本体 20（Icon size=20）作可见高度
-                    { borderRadius: buttonRadius(20) },
-                  ]}
-                  onPress={toggleSubscribe}
-                >
-                  <Icon name={isSubscribed ? 'love-filled' : 'love'} color={isSubscribed ? theme['c-liked'] : theme['c-font-label']} size={20} />
-                </TouchableOpacity>
-              )}
             </View>
           </View>
           <TouchableOpacity
@@ -446,12 +401,6 @@ const styles = createStyle({
   },
   searchModeButton: {
     width: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  subscribeButton: {
-    paddingLeft: 10,
-    paddingRight: 5,
     justifyContent: 'center',
     alignItems: 'center',
   },

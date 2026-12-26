@@ -7,6 +7,7 @@ import Pic, { getCoverSize, getCoverNaturalSize } from './Pic'
 import Lyric from './Lyric'
 import AudioVisualizer from '../components/AudioVisualizer'
 import SongInfo from './components/SongInfo'
+import { getMiniLyricVerticalBalance } from './verticalLyricBalance'
 import Header, { HEADER_HEIGHT } from './components/Header'
 import Player from './Player'
 import { screenkeepAwake, screenUnkeepAwake, healPagerViews } from '@/utils/nativeModules/utils'
@@ -502,10 +503,11 @@ const VerticalNew = memo(({ componentId }: { componentId: string }) => {
   //                    （42→12 下移 30pt、行距 2→8 上推 18pt，净下移约 12pt）。
   //   小屏（iPhone SE 667pt）：容器仅约 384pt，空间不足，paddingBottom 归 0，
   //                    仅保留字号放大与小歌词行数降级（见 MiniLyric 的 isSmallWindow）。
-  const PAGE_BOTTOM_PADDING = 12
+  const lyricBalance = useMemo(() => getMiniLyricVerticalBalance(winHeight), [winHeight])
+  const PAGE_BOTTOM_PADDING = lyricBalance.bottomPadding
   const pageBottomPadding = useMemo(() => ({
-    paddingBottom: isSmallWindow ? 0 : PAGE_BOTTOM_PADDING,
-  }), [isSmallWindow])
+    paddingBottom: PAGE_BOTTOM_PADDING,
+  }), [PAGE_BOTTOM_PADDING])
   // R 的首帧兜底（解析估算）：R（picPageContainerNew 实测高）要等首帧 commit 后的 onLayout
   // 才拿得到，而封面在首帧就要定尺寸。旧实现在 R 未实测时回落 Infinity（不封顶），coverSize
   // 150% 档首帧会先按 base×1.5 渲染（用户机型 ≈429pt），实测一到再一次性缩到 R/2（≈288pt）——
@@ -590,7 +592,7 @@ const VerticalNew = memo(({ componentId }: { componentId: string }) => {
     const measured = pageHeight > 0 && songInfoContentHeight > 0
     const containerHeight = measured ? pageHeight : estimatedPageHeight
     const songInfoContent = measured ? songInfoContentHeight : estimateSongInfoContentHeight()
-    const songInfoMarginBottom = isSmallWindow ? 4 : scaleSizeH(18)
+    const songInfoMarginBottom = lyricBalance.songInfoMarginBottom
     const M = containerHeight - containerPaddingH * 2 - (isSmallWindow ? 0 : PAGE_BOTTOM_PADDING)
       - (songInfoContent + songInfoMarginBottom)
     const band = Math.max(M - getMiniLyricRowHeight(true), coverNaturalSize * MIN_COVER_KEEP_RATIO)
@@ -603,7 +605,7 @@ const VerticalNew = memo(({ componentId }: { componentId: string }) => {
     }
   }, [
     pageHeight, songInfoContentHeight, isSmallWindow, containerPaddingH, coverNaturalSize,
-    estimatedPageHeight, winWidth, winHeight, statusBarHeight, coverSize,
+    estimatedPageHeight, winWidth, winHeight, statusBarHeight, coverSize, lyricBalance,
   ])
   // 小歌词的 style memo 化：内联对象每次渲染都是新引用，会让 memo(MiniLyric) 失效——
   // 滚动/切歌期父级重渲染会连带小歌词重渲染（抖动隔离的前提，见 W2 的小歌词重写）。

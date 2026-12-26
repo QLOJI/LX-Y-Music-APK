@@ -1,4 +1,4 @@
-import { memo, useCallback } from 'react'
+import { memo, useCallback, useMemo } from 'react'
 import { View, TouchableOpacity, type LayoutChangeEvent } from 'react-native'
 import { usePlayMusicInfo } from '@/store/player/hook'
 import { useTheme } from '@/store/theme/hook'
@@ -15,6 +15,7 @@ import SourceQualityBadge from '../../components/SourceQualityBadge'
 import { useButtonRadius } from '@/utils/buttonRadius'
 import { setSpText } from '@/utils/pixelRatio'
 import { designTypography } from '@/theme/DesignTokens'
+import { getMiniLyricVerticalBalance } from '../verticalLyricBalance'
 
 // ---- 信息块的固定高度（2026-10-13 第 73 轮）------------------------------------------
 //
@@ -81,6 +82,7 @@ export default memo(({ componentId, onLayout }: {
   const buttonRadius = useButtonRadius()
   const { height: winHeight } = useWindowSize()
   const isSmallWindow = winHeight < 700
+  const lyricBalance = useMemo(() => getMiniLyricVerticalBalance(winHeight), [winHeight])
   const musicInfo = playMusicInfo.musicInfo ? ('progress' in playMusicInfo.musicInfo ? playMusicInfo.musicInfo.metadata.musicInfo : playMusicInfo.musicInfo) : null
 
   const handleArtistPress = (artist: { id: string | number, mid?: string, name: string }) => {
@@ -148,7 +150,7 @@ export default memo(({ componentId, onLayout }: {
   }, [songName, artistText])
 
   return (
-    <View onLayout={onLayout} style={[styles.container, containerFixedSize, isSmallWindow && { marginTop: 8, marginBottom: 4 }]}>
+    <View onLayout={onLayout} style={[styles.container, containerFixedSize, isSmallWindow && { marginTop: 8, marginBottom: 4 }, { marginBottom: lyricBalance.songInfoMarginBottom }]}>
       <View style={styles.songNameRow}>
         <TouchableOpacity onPress={handleSongNamePress} activeOpacity={0.6} style={styles.songNameTouch}>
           <Text
