@@ -616,7 +616,11 @@ export default {
   extractEuin(cookie: string): string | null {
     if (!cookie) return null
     const euinMatch = cookie.match(/(?:^|;\s*)(?:euin|encrypt_uin)=([^;]+)/)
-    return euinMatch ? euinMatch[1].trim() : null
+    if (!euinMatch) return null
+    // 【第 298 轮】WebView 取回的 Cookie 里 euin 可能被 URL 编码（如 %2A=%2A），解码后再用于写接口
+    let value = euinMatch[1].trim()
+    try { value = decodeURIComponent(value) } catch {}
+    return value || null
   },
 
   /** 写接口 comm.authst 需要的登录票据（qm_keyst / qqmusic_key） */
