@@ -21,7 +21,9 @@ import { pop } from '@/navigation'
 import { Icon } from '@/components/common/Icon'
 import { SvgIcon } from '@/components/common/SvgIcon'
 import Input from '@/components/common/Input'
-import { useWySubscribedPlaylists } from '@/store/user/hook'
+import { useWySubscribedPlaylists, useIsWyPlaylistSubscribed, useWyUid } from '@/store/user/hook'
+import wyApi from '@/utils/musicSdk/wy/user'
+import { addWySubscribedPlaylist, removeWySubscribedPlaylist } from '@/store/user/action'
 
 import { type DetailInfo } from '@/screens/SonglistDetail/Header.tsx'
 import LandscapeDetailLayout from '@/components/LandscapeDetailLayout'
@@ -40,6 +42,11 @@ const IMAGE_WIDTH = scaleSizeW(104)
  */
 const SONG_LIST_DESC_MAX_HEIGHT = Math.round(designTypography.caption * designTypography.lineHeightRatio * 3)
 
+// 【第 293 轮】收藏爱心（手绘 SVG 心形）视觉尺寸对齐 20pt 的搜索图标（IcoMoon 字形铺满 em 框）：
+// 心形只占约 0.7em（含描边外扩，见 SvgIcon 的 HEART_STROKE_WIDTH 注释：相邻 21pt 图标配 30pt 爱心），
+// 20 × 30/21 ≈ 28.6 → 取 29。
+const HEART_ICON_SIZE = 29
+
 const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuzzySearch, onToggleSearch, onSearchTextChanged, onToggleSearchMode }: { detailInfo: DetailInfo, info: ListInfoItem, onBack?: () => void, showSearchBar: boolean, searchText: string, isFuzzySearch: boolean, onToggleSearch: () => void, onSearchTextChanged: (text: string) => void, onToggleSearchMode: () => void }) => {
   const theme = useTheme()
   const t = useI18n()
@@ -47,6 +54,38 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
   const buttonRadius = useButtonRadius()
   const statusBarHeight = useStatusbarHeight()
   const playCountText = formatPlayCountText(detailInfo.playCount)
+  const loggedInUserId = useWyUid()
+  const isSubscribed = useIsWyPlaylistSubscribed(info.id)
+
+  const isWyCreator = useMemo(() => {
+    return info.source === 'wy' &&
+      detailInfo.userId &&
+      String(detailInfo.userId) === String(loggedInUserId)
+  }, [info.source, detailInfo.userId, loggedInUserId])
+
+  const showSubscribeButton = useMemo(() => {
+    return info.source === 'wy' && !isWyCreator
+  }, [info.source, isWyCreator])
+
+  const toggleSubscribe = useCallback(() => {
+    const newSubState = !isSubscribed
+    wyApi.subPlaylist(String(info.id), newSubState).then(() => {
+      toast(newSubState ? '收藏成功' : '取消收藏成功')
+      if (newSubState) {
+        addWySubscribedPlaylist({
+          id: info.id,
+          userId: detailInfo.userId as number,
+          name: detailInfo.name,
+          coverImgUrl: detailInfo.imgUrl || '',
+          trackCount: (info.total || 0) as number,
+        })
+      } else {
+        removeWySubscribedPlaylist(info.id)
+      }
+    }).catch((err: any) => {
+      toast(`操作失败: ${err.message}，可能是Cookie已失效，请重新登录`)
+    })
+  }, [isSubscribed, info, detailInfo])
 
   return (
     <>
@@ -89,14 +128,31 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
             style={styles.titleContent}
             nativeID={NAV_SHEAR_NATIVE_IDS.songlistDetail_title}
           >
-            <Text size={designTypography.title} style={{ ...styles.name, color: theme['c-font'] }} numberOfLines={2}>
-              {detailInfo.name}
-            </Text>
+            {/* 【第 293 轮】搜索图标并入标题行、收藏爱心并入简介行：两行右边距同源（marginLeft sm
+                + 40 宽按钮）→ 两图标同一竖轴，且歌单名 / 简介左右边界仍完全一致。 */}
+            <View style={styles.titleRow}>
+              <Text size={designTypography.title} style={{ ...styles.name, color: theme['c-font'] }} numberOfLines={2}>
+                {detailInfo.name}
+              </Text>
+              <TouchableOpacity
+                style={{
+                  ...styles.searchIcon,
+                  // 按钮按「按钮透明度」消费：只对底色 alpha 做乘算，图标不受影响
+                  backgroundColor: applyOpacity(theme['c-primary-background'], buttonOpacity),
+                  // 图标按钮静态高 40（styles.searchIcon.height），行内覆盖「按钮圆角」
+                  borderRadius: buttonRadius(40),
+                }}
+                onPress={onToggleSearch}
+              >
+                <Icon name="search-2" size={20} color={theme['c-font-label']} />
+              </TouchableOpacity>
+            </View>
             <View style={styles.descContainer}>
               {/* 【第 30 轮·图十】歌单简介不再截断成 3 行「...」：整段放进定高的 ScrollView
                   （高度=3 行，见 SONG_LIST_DESC_MAX_HEIGHT），想看全就上下滑（带滚动条提示）。
                   歌手简介同款，见 ArtistDetail/Header.tsx。
-                  【第 285 轮】去掉右侧收藏小爱心（收藏入口在下方 ActionBar）：简介左右边界与歌单名一致。 */}
+                  【第 293 轮】收藏爱心放回简介行：本行 alignItems center + 简介自身纵向居中于本行
+                  （flexGrow），爱心自动落在简介上下边界正中；右缘与搜索图标同轴。 */}
               <View style={{ flexGrow: 1, flexShrink: 1 }}>
                 <ScrollView
                   nestedScrollEnabled={true}
@@ -108,20 +164,20 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
                   </Text>
                 </ScrollView>
               </View>
+              {showSubscribeButton && (
+                <TouchableOpacity
+                  style={[
+                    styles.subscribeButton,
+                    // 与搜索图标同尺寸（40×40），按钮圆角按自身高度折算半高
+                    { borderRadius: buttonRadius(40) },
+                  ]}
+                  onPress={toggleSubscribe}
+                >
+                  <Icon name={isSubscribed ? 'love-filled' : 'love'} color={isSubscribed ? theme['c-liked'] : theme['c-font-label']} size={HEART_ICON_SIZE} />
+                </TouchableOpacity>
+              )}
             </View>
           </View>
-          <TouchableOpacity
-            style={{
-              ...styles.searchIcon,
-              // 按钮按「按钮透明度」消费：只对底色 alpha 做乘算，图标不受影响
-              backgroundColor: applyOpacity(theme['c-primary-background'], buttonOpacity),
-              // 图标按钮静态高 40（styles.searchIcon.height），行内覆盖「按钮圆角」
-              borderRadius: buttonRadius(40),
-            }}
-            onPress={onToggleSearch}
-          >
-            <Icon name="search-2" size={20} color={theme['c-font-label']} />
-          </TouchableOpacity>
         </View>
         {showSearchBar && (
           <View style={styles.searchBarContainer}>
@@ -346,7 +402,14 @@ const styles = createStyle({
     flexShrink: 1,
     paddingLeft: designSpacing.md,
   },
+  // 【第 293 轮】标题行：歌单名 + 搜索图标（搜索图标贴右，纵向保持贴顶）
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
   name: {
+    flexGrow: 1,
+    flexShrink: 1,
     fontWeight: '800',
   },
   playCount: {
@@ -386,7 +449,9 @@ const styles = createStyle({
     alignItems: 'center',
     paddingHorizontal: 5,
     paddingVertical: 5,
-    paddingLeft: 10,
+    // 【第 293 轮】搜索框左缘与歌单封面左缘对齐：取与 headerContent.paddingHorizontal 同源
+    // 的 designSpacing.md（同一 createStyle 缩放）；右侧 paddingRight(5) 保持不变。
+    paddingLeft: designSpacing.md,
   },
   searchInput: {
     flex: 1,
@@ -401,6 +466,13 @@ const styles = createStyle({
   },
   searchModeButton: {
     width: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  subscribeButton: {
+    width: 40,
+    height: 40,
+    marginLeft: designSpacing.sm,
     justifyContent: 'center',
     alignItems: 'center',
   },
