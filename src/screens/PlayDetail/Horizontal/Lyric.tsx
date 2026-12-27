@@ -276,6 +276,12 @@ export default () => {
   // 面板被压栈页盖住（panelVisible=false），即「切走再切回」；用户手动滚动/拖动歌词
   // 期间循环没停（只是逐帧早退），那条路径保持原来的平滑回位观感，不受本标志影响。
   const resumeInstantRef = useRef(false)
+  // 【第 304 轮】从后台回前台（含被其它音频暂停后自动续播）不瞬跳、不走 300ms 跳变快步：
+  // 与「停手自动回位」同速同曲线（RETURN_TO_ACTIVE_MS + easeInOutSine）滑回当前行。
+  const bgResumePendingRef = useRef(false)
+  const resumeAutoReturnRef = useRef(false)
+  // 自动回位滑行进行到此刻之前：app_event 'play' / 换行 effect 不抢着强制定位（把滑行掐断）
+  const bgReturningUntilRef = useRef(0)
   // 拖动进度条 / 跳转 / 点击歌词期间强制立即定位，结束后（500ms）复位交由连续滚动循环驱动。
   const forceScrollRef = useRef(false)
   const forceScrollTimer = useRef<NodeJS.Timeout | null>(null)
@@ -299,6 +305,7 @@ export default () => {
   //   停留+滑行（即上一轮整周期已走完）。
   // glideDurationRef：本次滑动的时长（连续 600 / 跳变 300）。起滑时写入，滑动中只读。
   const glideDurationRef = useRef(LINE_CHANGE_GLIDE_MS)
+  const glideEaseRef = useRef(easeInOutQuad)
   // 「进入歌词页的上升动画」是否还没播：每次进入播放详情页（组件重挂）/ 换歌时置真。
   const entryRisePendingRef = useRef(true)
   // lineChangeTsRef：当前这串连续换行的停留锚点（< 0 = 不在串内，直接平滑跟随）。
@@ -548,6 +555,9 @@ export default () => {
       lineChangeTsRef.current = -1
       glideStartedRef.current = true
       lastContinuousIndexRef.current = index
+      bgResumePendingRef.current = false
+      resumeAutoReturnRef.current = false
+      bgReturningUntilRef.current = 0
     } else {
       // 【第 253 轮】循环在跑时把回位排给它（单写者）；否则才自己起 rAF 动画。
       if (isScrollLoopRunningRef.current) {
@@ -622,6 +632,7 @@ export default () => {
       glideStartTsRef.current = ts
       // 排队的回位（测量回正 / 停手）按桌面 handleScrollLrc() 的 300ms 落位。
       glideDurationRef.current = LINE_CHANGE_JUMP_MS
+      glideEaseRef.current = easeInOutQuad
     }
     if (i !== lastContinuousIndexRef.current) {
       // REF 把换行分两类（REF Horizontal/Lyric.tsx:244-258）：连续推进一行（diff==1）先停留
@@ -635,7 +646,15 @@ export default () => {
         glideFromRef.current = smoothOffsetRef.current
         glideToRef.current = offset
         glideStartTsRef.current = ts
-        glideDurationRef.current = LINE_CHANGE_JUMP_MS
+        if (resumeAutoReturnRef.current) {
+          resumeAutoReturnRef.current = false
+          bgReturningUntilRef.current = Date.now() + RETURN_TO_ACTIVE_MS + 200
+          glideDurationRef.current = RETURN_TO_ACTIVE_MS
+          glideEaseRef.current = easeInOutSine
+        } else {
+          glideDurationRef.current = LINE_CHANGE_JUMP_MS
+          glideEaseRef.current = easeInOutQuad
+        }
       } else {
         const runElapsed = lineChangeTsRef.current >= 0 ? ts - lineChangeTsRef.current : Number.POSITIVE_INFINITY
         if (runElapsed > LINE_CHANGE_HOLD_MS + LINE_CHANGE_GLIDE_MS) {
@@ -668,6 +687,7 @@ export default () => {
         glideToRef.current = offset
         glideStartTsRef.current = ts
         glideDurationRef.current = LINE_CHANGE_GLIDE_MS
+        glideEaseRef.current = easeInOutQuad
       }
       const glideElapsed = glideStartTsRef.current >= 0 ? ts - glideStartTsRef.current : Number.POSITIVE_INFINITY
       const glideDuration = glideDurationRef.current
@@ -676,7 +696,7 @@ export default () => {
         // 终点取起滑/重新锚定当帧记录的新行偏移；若这期间行高测量修正了目标，
         // 滑动结束后由下面的指数平滑继续收敛（小幅位移，无感），不会硬跳。
         const p = glideElapsed / glideDuration
-        const eased = easeInOutQuad(p)
+        const eased = glideEaseRef.current(p)
         smoothOffsetRef.current = glideFromRef.current + (glideToRef.current - glideFromRef.current) * eased
       } else {
         // 无停留、无滑动（或本串滑动已结束）：指数平滑跟随。同一串内后续换行走这里，
@@ -949,7 +969,7 @@ export default () => {
 
     // 拖动进度条 / 跳转 / 点击歌词（force）期间立即无动画定位；普通播放推进交给每帧连续
     // 滚动循环（scrollToActiveContinuous），实现平滑上移而非逐行跳变。
-    if (forceScrollRef.current) {
+    if (forceScrollRef.current && !bgResumePendingRef.current && !resumeAutoReturnRef.current && Date.now() >= bgReturningUntilRef.current) {
       handleScrollToActive(lineRef.current.line, true)
     }
   }, [line, handleScrollToActive])
@@ -966,12 +986,13 @@ export default () => {
     // 退后台也停帧（界面不可见）。单独一条：只重取基准、不置「瞬时到位」。
     if (!appActive) {
       wasPauseRef.current = true
+      bgResumePendingRef.current = true
       return
     }
     if (!isPlay || !panelVisible) {
       wasPauseRef.current = true
       // 循环被整段停掉 = 用户「切走」了（暂停 / 被压栈页盖住），恢复首帧要瞬时到位
-      resumeInstantRef.current = true
+      if (!bgResumePendingRef.current) resumeInstantRef.current = true
       // 【2026-12-12 修复】停帧时若正处在一段换行滑动/停留的中途，列表会冻在旧位置，
       // 高亮行不居中是必现的（用户反馈「当前行应保证在屏幕中间」）。停帧后补一次精确回正：
       //   · 只在「真的暂停」时执行，被压栈盖住但还在播则不动；
@@ -1010,7 +1031,12 @@ export default () => {
           // scrollToActiveContinuous 因目标已一致而无事可做，不会再把列表拽回去。
           if (resumeInstantRef.current) {
             resumeInstantRef.current = false
+            bgResumePendingRef.current = false
             handleScrollToActiveRef.current(lineRef.current.line, true)
+          } else if (bgResumePendingRef.current) {
+            // 后台回前台：不瞬跳，交给下面的滑行分支按「自动回位」同速滑回当前行
+            bgResumePendingRef.current = false
+            resumeAutoReturnRef.current = true
           }
         }
         scrollToActiveContinuous(ts)
@@ -1037,8 +1063,17 @@ export default () => {
         }, 500)
       }
     }
-    const handleSetProgress = () => { setForceScroll(true) }
-    const handlePlay = () => { setForceScroll(true) }
+    const handleSetProgress = () => {
+      bgResumePendingRef.current = false
+      resumeAutoReturnRef.current = false
+      bgReturningUntilRef.current = 0
+      setForceScroll(true)
+    }
+    // 后台回前台/自动续播的播放事件不强制瞬跳（交给自动回位同速的平滑返回）
+    const handlePlay = () => {
+      if (bgResumePendingRef.current || resumeAutoReturnRef.current || Date.now() < bgReturningUntilRef.current) return
+      setForceScroll(true)
+    }
     global.app_event.on('progressDragState', handleDragState)
     global.app_event.on('setProgress', handleSetProgress)
     global.app_event.on('play', handlePlay)
