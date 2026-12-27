@@ -321,7 +321,7 @@ public class LXPreloadServerModule extends ReactContextBaseJavaModule {
       String token = null;
       String prefix = "/preload/";
       if (target.startsWith(prefix)) {
-        String rest = target.substring(prefix.length);
+        String rest = target.substring(prefix.length());
         int q = rest.indexOf('?');
         if (q >= 0) rest = rest.substring(0, q);
         int dot = rest.lastIndexOf('.');
