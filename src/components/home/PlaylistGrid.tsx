@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react'
-import { View } from 'react-native'
+import { ScrollView, View } from 'react-native'
 import { useLayout, useHorizontalMode } from '@/utils/hooks'
 import { scaleSizeW } from '@/utils/pixelRatio'
 import { createStyle } from '@/utils/tools'
@@ -32,6 +32,11 @@ const styles = createStyle({
     // 这里必须传已换算好的值（GAP / ROW_GAP），不要再套 designSpacing 原值。
     columnGap: GAP,
     rowGap: ROW_GAP,
+  },
+  row: {
+    flexDirection: 'row',
+    paddingHorizontal: designSpacing.lg,
+    columnGap: GAP,
   },
 })
 
@@ -69,7 +74,12 @@ const PlaylistGrid = memo(({ title, data, onPressItem }: PlaylistGridProps) => {
     <View onLayout={onLayout}>
       <SectionHeader title={title} />
       {rowInfo.cardWidth > 0 ? (
-        <View style={[styles.grid, { paddingHorizontal: hInset }]}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          delaysContentTouches={false}
+          contentContainerStyle={[styles.row, { paddingHorizontal: hInset }]}
+        >
           {data.map((item) => (
             <PlaylistCard
               key={`${item.source}-${item.id}`}
@@ -78,7 +88,7 @@ const PlaylistGrid = memo(({ title, data, onPressItem }: PlaylistGridProps) => {
               onPress={onPressItem}
             />
           ))}
-        </View>
+        </ScrollView>
       ) : null}
     </View>
   )

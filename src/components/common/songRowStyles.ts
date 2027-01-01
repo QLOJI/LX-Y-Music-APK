@@ -53,6 +53,12 @@ export const songRowMetrics = {
   intervalMinWidth: 44,
 } as const
 
+/** 封面序号角标：与首页歌单卡热度角标（高20/内边距10/字号11/贴角2 @ 110pt 封面）同比例，按封面尺寸等比缩放 */
+const COVER_INDEX_BADGE_SCALE = songRowMetrics.coverSize / 110
+export const coverIndexBadgeMetrics = {
+  textSize: 11 * COVER_INDEX_BADGE_SCALE,
+}
+
 export const songRowStyles = createStyle({
   listItem: {
     flexDirection: 'row',
@@ -87,6 +93,21 @@ export const songRowStyles = createStyle({
   albumArt: {
     width: songRowMetrics.coverSize,
     height: songRowMetrics.coverSize,
+  },
+  coverIndexBadge: {
+    position: 'absolute',
+    right: 2 * COVER_INDEX_BADGE_SCALE,
+    bottom: 2 * COVER_INDEX_BADGE_SCALE,
+    height: 20 * COVER_INDEX_BADGE_SCALE,
+    paddingHorizontal: 10 * COVER_INDEX_BADGE_SCALE,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coverIndexBadgeText: {
+    textAlign: 'center',
+    fontWeight: '400',
   },
   itemInfo: {
     flexGrow: 1,
