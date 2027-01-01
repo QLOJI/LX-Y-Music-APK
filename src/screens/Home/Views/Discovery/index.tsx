@@ -498,7 +498,7 @@ export default memo(() => {
         />
 
         {isWide ? (
-          // 宽屏（iPad 竖屏/横屏）：日推卡独占顶行；推荐歌单居中段、榜单两行网格置底
+          // 宽屏（iPad 竖屏/横屏）：日推卡（左，垂直居中）与榜单两行网格（右）并排一行
           <View style={[styles.sectionGap, styles.wideRow]}>
             {dailyRecNav ? (
               <View style={[styles.wideDaily, { paddingLeft: hInset }]}>
@@ -507,6 +507,20 @@ export default memo(() => {
                   subtitle={t('discovery_daily_subtitle')}
                   onPress={handleOpenDailyRec}
                 />
+              </View>
+            ) : null}
+            {boards.length ? (
+              <View style={styles.wideBoards}>
+                <Text
+                  style={[styles.sectionTitle, { paddingHorizontal: hInset }]}
+                  size={designTypography.title}
+                  color={theme['c-font']}
+                >
+                  {t('nav_top')}
+                </Text>
+                <View style={[styles.boardGrid, { paddingHorizontal: hInset }]}>
+                  {boards.slice(0, 8).map((board) => renderBoardCard(board, true))}
+                </View>
               </View>
             ) : null}
           </View>
@@ -519,6 +533,26 @@ export default memo(() => {
                   subtitle={t('discovery_daily_subtitle')}
                   onPress={handleOpenDailyRec}
                 />
+              </View>
+            ) : null}
+
+            {boards.length ? (
+              <View style={styles.sectionGap}>
+                <Text
+                  style={[styles.sectionTitle, { paddingHorizontal: hInset }]}
+                  size={designTypography.title}
+                  color={theme['c-font']}
+                >
+                  {t('nav_top')}
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  delaysContentTouches={false}
+                  contentContainerStyle={[styles.boardContent, { paddingHorizontal: hInset }]}
+                >
+                  {boards.map((board) => renderBoardCard(board, false))}
+                </ScrollView>
               </View>
             ) : null}
           </>
@@ -534,41 +568,6 @@ export default memo(() => {
         </View>
 
         {renderShelfStatus()}
-
-        {boards.length ? (
-          isWide ? (
-            <View style={styles.sectionGap}>
-              <Text
-                style={[styles.sectionTitle, { paddingHorizontal: hInset }]}
-                size={designTypography.title}
-                color={theme['c-font']}
-              >
-                {t('nav_top')}
-              </Text>
-              <View style={[styles.boardGrid, { paddingHorizontal: hInset }]}>
-                {boards.slice(0, 8).map((board) => renderBoardCard(board, true))}
-              </View>
-            </View>
-          ) : (
-            <View style={styles.sectionGap}>
-              <Text
-                style={[styles.sectionTitle, { paddingHorizontal: hInset }]}
-                size={designTypography.title}
-                color={theme['c-font']}
-              >
-                {t('nav_top')}
-              </Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                delaysContentTouches={false}
-                contentContainerStyle={[styles.boardContent, { paddingHorizontal: hInset }]}
-              >
-                {boards.map((board) => renderBoardCard(board, false))}
-              </ScrollView>
-            </View>
-          )
-        ) : null}
       </ScrollView>
       {selectedPlaylist ? (
         <View style={StyleSheet.absoluteFill}>
