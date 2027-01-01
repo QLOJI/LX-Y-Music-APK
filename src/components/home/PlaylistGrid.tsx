@@ -15,9 +15,8 @@ interface PlaylistGridProps {
   onPressItem: (item: ListInfoItem) => void
 }
 
-// 列宽基准与「歌单」页 List.tsx:18-20 完全同源（最小列宽 110/横屏 150、GAP 20、
-// 列数上限 10），保证两处网格观感一致。
-const MIN_WIDTH_PORTRAIT = scaleSizeW(110)
+// 列宽基准与「歌单」页 List.tsx:18-20 同源（GAP 20、列数上限 10）；竖屏最小列宽 90 让手机一屏可见 3 张封面。
+const MIN_WIDTH_PORTRAIT = scaleSizeW(90)
 const MIN_WIDTH_LANDSCAPE = scaleSizeW(150)
 const GAP = scaleSizeW(20)
 const ROW_GAP = scaleSizeW(designSpacing.md)
