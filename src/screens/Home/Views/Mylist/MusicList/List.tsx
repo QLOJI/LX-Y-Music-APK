@@ -450,6 +450,7 @@ const List = forwardRef<ListType, ListProps>(
             listId='dailyrec_wy'
             showSource={d.isShowSource}
             showCover={d.showCover}
+            showCoverIndex
           />
         )
       } else {
