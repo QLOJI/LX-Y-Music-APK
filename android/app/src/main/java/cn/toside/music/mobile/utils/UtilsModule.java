@@ -41,6 +41,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
+import cn.toside.music.mobile.MainActivity;
+
 public class UtilsModule extends ReactContextBaseJavaModule {
   public static final String SHORTCUT_COMMAND_EVENT = "shortcut-command";
   public static final String SHORTCUT_ACTION_EXTRA = "lx_shortcut_action";
@@ -113,6 +115,19 @@ public class UtilsModule extends ReactContextBaseJavaModule {
       pendingShortcutCommands.clear();
     }
     for (String command : pending) emitShortcutCommand(command);
+  }
+
+  @ReactMethod
+  public void hideSplash() {
+    final Activity activity = getCurrentActivity();
+    if (activity instanceof MainActivity) {
+      activity.runOnUiThread(new Runnable() {
+        @Override
+        public void run() {
+          ((MainActivity) activity).hideSplashOverlay();
+        }
+      });
+    }
   }
 
   @ReactMethod
