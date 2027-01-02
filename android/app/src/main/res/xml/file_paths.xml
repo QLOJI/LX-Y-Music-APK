@@ -6,7 +6,10 @@
 
   <!-- cache dir is always available and requires no permissions, but space may be limited -->
   <cache-path name="cache" path="/" />
-  <!-- <files-path name="name" path="/" />  -->
+  <!-- 分享歌曲文件（下载目录默认在应用 files 目录 / 用户自选到外部存储） -->
+  <files-path name="files" path="/" />
+  <external-path name="external" path="/" />
+  <external-files-path name="external-files" path="/" />
 
   <!-- External cache dir is maybe user-friendly for downloaded APKs, but you must be careful. -->
   <!-- 1) in API <19 (KitKat) this requires WRITE_EXTERNAL_STORAGE permission. >=19, no permission -->

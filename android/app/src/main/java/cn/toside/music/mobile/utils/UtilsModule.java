@@ -3,6 +3,7 @@ package cn.toside.music.mobile.utils;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -351,6 +352,46 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     shareIntent.putExtra(Intent.EXTRA_TEXT,text);
     shareIntent.putExtra(Intent.EXTRA_SUBJECT, title);
     Objects.requireNonNull(reactContext.getCurrentActivity()).startActivity(Intent.createChooser(shareIntent, shareTitle));
+  }
+
+  // 系统分享面板分享文件本体（音频等）：FileProvider content:// + ACTION_SEND + 读权限授予
+  @ReactMethod
+  public void shareFile(String filePath, String mimeType, String title, Promise promise) {
+    try {
+      if (filePath == null || filePath.isEmpty()) {
+        promise.reject("shareFile", "file path is empty");
+        return;
+      }
+      File file = new File(filePath);
+      if (!file.exists() || !file.isFile()) {
+        promise.reject("shareFile", "file not found: " + filePath);
+        return;
+      }
+      Activity activity = reactContext.getCurrentActivity();
+      if (activity == null) {
+        promise.reject("shareFile", "activity is null");
+        return;
+      }
+      Uri uri = FileProvider.getUriForFile(reactContext, reactContext.getPackageName() + ".provider", file);
+      String type = mimeType != null && !mimeType.isEmpty() ? mimeType : "*/*";
+      Intent shareIntent = new Intent(Intent.ACTION_SEND);
+      shareIntent.setType(type);
+      shareIntent.putExtra(Intent.EXTRA_STREAM, uri);
+      if (title != null && !title.isEmpty()) shareIntent.putExtra(Intent.EXTRA_SUBJECT, title);
+      shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      shareIntent.setClipData(ClipData.newRawUri(file.getName(), uri));
+      final Intent chooser = Intent.createChooser(shareIntent, title != null && !title.isEmpty() ? title : "分享");
+      activity.runOnUiThread(new Runnable() {
+        @Override
+        public void run() {
+          activity.startActivity(chooser);
+        }
+      });
+      promise.resolve(true);
+    } catch (Exception e) {
+      Log.e("Utils", "shareFile error", e);
+      promise.reject("shareFile", e);
+    }
   }
 
   // https://stackoverflow.com/questions/73463341/in-per-app-language-how-to-get-app-locale-in-api-33-if-system-locale-is-diffe
