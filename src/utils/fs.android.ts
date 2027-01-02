@@ -1,5 +1,5 @@
 import RNFS from 'react-native-fs'
-import { Share } from 'react-native'
+import { NativeModules, Share } from 'react-native'
 import {
   Dirs,
   FileSystem,
@@ -112,7 +112,37 @@ export const selectFolder = async(): Promise<{ path: string }> => {
   return { path: folder?.path ?? '' }
 }
 
+// 分享用的 MIME 映射：音频优先，其余走通用二进制；未命中回落 */*（微信/QQ/蓝牙/文件管理都能出现）
+const shareMimeTypeMap: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  flac: 'audio/flac',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  wma: 'audio/x-ms-wma',
+  ape: 'audio/x-ape',
+  json: 'application/json',
+  lxmc: 'application/octet-stream',
+  js: 'text/javascript',
+}
+
+const normalizeSharePath = (path: string) => {
+  return path.startsWith('file://') ? decodeURIComponent(path.replace(/^file:\/\//, '')) : decodeURIComponent(path)
+}
+
 export const shareFile = async(path: string): Promise<void> => {
+  const filePath = normalizeSharePath(path)
+  const ext = extname(filePath).toLowerCase()
+  const mimeType = shareMimeTypeMap[ext] ?? '*/*'
+  const title = typeof global.i18n?.t === 'function' ? global.i18n.t('share_file') : '分享'
+  const share = (NativeModules.UtilsModule as { shareFile?: (path: string, mime: string, title: string) => Promise<boolean> } | undefined)?.shareFile
+  if (typeof share === 'function') {
+    await share(filePath, mimeType, title)
+    return
+  }
   const url = path.startsWith('file://') ? path : `file://${path}`
   await Share.share({ url, message: url })
 }
