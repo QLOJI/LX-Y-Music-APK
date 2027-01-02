@@ -441,6 +441,12 @@ const registerPlaybackService = async() => {
     cancelResumePending()
     clearDuckRecoveryTimeouts()
     global.lx.isPlayedStop = false
+    if (Platform.OS === 'android') {
+      // 安卓停止键：停止播放但保留播放器（不销毁/不退出应用，返回后可继续播放）
+      if (playerState.isPlay) markManualPause()
+      void pause()
+      return
+    }
     exitApp('Remote Stop')
   })
 

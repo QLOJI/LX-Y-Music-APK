@@ -119,7 +119,8 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo, lyric?: string, isPlayi
       singer = lyricText
     }
     album = ''
-  } else if (!state.isPlaying || !hasLyric) {
+  } else if (!hasLyric) {
+    // 暂停时若仍有当前歌词行，也继续显示在通知栏（保持暂停行歌词）
     name = mInfo.name ?? 'Unknow'
     singer = mInfo.singer ?? 'Unknow'
     album = mInfo.album ?? undefined
