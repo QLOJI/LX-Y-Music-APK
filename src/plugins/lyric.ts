@@ -301,6 +301,11 @@ const emitLineForTime = (timeMs: number) => {
   lrcTools.onPlay(index, text)
 }
 
+/** Android 后台定时刷新：按毫秒位置直接派发当前歌词行（不依赖会暂停的 JS 定时器） */
+export const syncLyricLineByTime = (timeMs: number) => {
+  emitLineForTime(timeMs)
+}
+
 export const anchorLyric = (timeMs: number, isPlaying: boolean) => {
   lrcTools.lrc!.play(timeMs)
   if (!isPlaying) lrcTools.lrc!.pause()

@@ -1,4 +1,5 @@
 import { Platform } from 'react-native'
+import BackgroundTimer from 'react-native-background-timer'
 import TrackPlayer from 'react-native-track-player'
 import { getNativeFlacState, isNativeFlacActive, setNativeFlacVolume } from './nativeFlac'
 import settingState from '@/store/setting/state'
@@ -260,6 +261,17 @@ let fadeTimer: ReturnType<typeof setInterval> | null = null
 let fadeResolve: (() => void) | null = null
 /** 渐入预约的兜底定时器【缺陷④】 */
 let armTimer: ReturnType<typeof setTimeout> | null = null
+// Android 后台（通知栏/锁屏控制）时 RN 普通 JS 定时器会暂停；渐变 / 兜底改用原生 BackgroundTimer
+const isAndroid = Platform.OS === 'android'
+const setSafeTimeout = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => {
+  return isAndroid
+    ? (BackgroundTimer.setTimeout(fn, ms) as unknown as ReturnType<typeof setTimeout>)
+    : setTimeout(fn, ms)
+}
+const clearSafeTimeout = (id: ReturnType<typeof setTimeout>) => {
+  if (isAndroid) BackgroundTimer.clearTimeout(id as unknown as number)
+  else clearTimeout(id)
+}
 /** 是否已被 setPlay / 起播预约了「下一次播放开始时渐入」 */
 let fadeInArmed = false
 /** 本次预约已经续期的档数【第 61 轮第 4 条】，上限见 ARM_RENEW_LIMIT */
@@ -413,7 +425,11 @@ const probeEngineState = async(): Promise<string> => {
 
 const stopRamp = () => {
   if (fadeTimer != null) {
-    clearInterval(fadeTimer)
+    if (isAndroid) {
+      (BackgroundTimer as unknown as { clearInterval: (id: number) => void })['clearInterval'](fadeTimer as unknown as number)
+    } else {
+      clearInterval(fadeTimer)
+    }
     fadeTimer = null
   }
   const resolve = fadeResolve
@@ -424,7 +440,7 @@ const stopRamp = () => {
 
 const clearArmTimer = () => {
   if (armTimer != null) {
-    clearTimeout(armTimer)
+    clearSafeTimeout(armTimer)
     armTimer = null
   }
 }
@@ -438,12 +454,12 @@ const settleWithin = (promise: Promise<void>, ms: number): Promise<void> => {
       if (settled) return
       settled = true
       if (timer != null) {
-        clearTimeout(timer)
+        clearSafeTimeout(timer)
         timer = null
       }
       resolve()
     }
-    timer = setTimeout(finish, ms)
+    timer = setSafeTimeout(finish, ms)
     void promise.then(finish, finish)
   })
 }
@@ -475,7 +491,7 @@ const rampVolume = (to: number, durationMs: number): Promise<void> => {
     let step = 0
     let written = from
     fadeResolve = resolve
-    fadeTimer = setInterval(() => {
+    const tick = () => {
       step++
       const next = from + (target - from) * easeVolume(step / steps, linear)
       // 末拍无条件写（终点必须精确落定）；中间拍与上一拍差得听不出来就不发桥
@@ -484,7 +500,10 @@ const rampVolume = (to: number, durationMs: number): Promise<void> => {
       written = next
       void writeVolume(next)
       if (step >= steps) stopRamp()
-    }, FADE_STEP_MS)
+    }
+    fadeTimer = isAndroid
+      ? (BackgroundTimer.setInterval(tick, FADE_STEP_MS) as unknown as ReturnType<typeof setInterval>)
+      : setInterval(tick, FADE_STEP_MS)
     emitFadeActiveIfChanged()
   })
 }
@@ -511,7 +530,7 @@ const beginFadeInArm = (timeoutMs: number) => {
   clearArmTimer()
   const generation = ++armGeneration
   const settle = () => {
-    armTimer = setTimeout(() => {
+    armTimer = setSafeTimeout(() => {
       armTimer = null
       if (!fadeInArmed) return
       void (async() => {
