@@ -42,8 +42,8 @@ const formatIOSNowPlayingMetadata = (metadata: {
   musicId?: string
 }) => {
   return {
-    title: formatNowPlayingTitleLine(metadata.title, metadata.artist),
-    artist: metadata.lyric ?? '',
+    title: metadata.title ?? 'Unknow',
+    artist: metadata.artist ?? '',
     album: '',
     artwork: metadata.artwork,
     duration: metadata.duration,
