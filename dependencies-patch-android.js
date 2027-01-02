@@ -108,12 +108,83 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink;`,
     ],
   },
   {
-    // 【r326】安卓后台通知栏/控制中心按钮无反应：
+    // 【r326/r327】安卓后台通知栏/控制中心按钮无反应：
     // 1) 媒体事件直接走 RCTDeviceEventEmitter 送给 JS（不再依赖 LocalBroadcast 接收者）；
-    // 2) 通知按钮 PendingIntent 改成直接 startService 到 MusicService 的自定义 action，
-    //    绕过 MediaButtonReceiver（后台 startForegroundService 限制 / 接收者解析问题）。
+    // 2) 通知按钮 PendingIntent 改成包内广播到 MusicService 动态注册的接收者（不走 startService，
+    //    避开后台启动服务限制导致多次点击后失效；同时保留 onStartCommand 分支兜底）。
     filePath: 'node_modules/react-native-track-player/android/src/main/java/com/guichaguri/trackplayer/service/MusicService.java',
     changes: [
+      {
+        from: `import android.content.Intent;`,
+        to: `import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;`,
+      },
+      {
+        from: `    MusicManager manager;
+    Handler handler;`,
+        to: `    MusicManager manager;
+    Handler handler;
+    private final BroadcastReceiver lxMediaActionReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            handleLxMediaAction(intent);
+        }
+    };
+
+    private void handleLxMediaAction(Intent intent) {
+        if (intent == null) return;
+        long lxAction = intent.getLongExtra("lx_media_action", 0);
+        if (lxAction == PlaybackStateCompat.ACTION_PLAY) {
+            emit(MusicEvents.BUTTON_PLAY, null);
+        } else if (lxAction == PlaybackStateCompat.ACTION_PAUSE) {
+            emit(MusicEvents.BUTTON_PAUSE, null);
+        } else if (lxAction == PlaybackStateCompat.ACTION_STOP) {
+            emit(MusicEvents.BUTTON_STOP, null);
+        } else if (lxAction == PlaybackStateCompat.ACTION_SKIP_TO_NEXT) {
+            emit(MusicEvents.BUTTON_SKIP_NEXT, null);
+        } else if (lxAction == PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS) {
+            emit(MusicEvents.BUTTON_SKIP_PREVIOUS, null);
+        }
+    }`,
+      },
+      {
+        from: `    @Override
+    public void onCreate() {
+        super.onCreate();
+        String channel = Utils.getNotificationChannel(this);
+        startForeground(1, new NotificationCompat.Builder(this, channel).build());
+    }`,
+        to: `    @Override
+    public void onCreate() {
+        super.onCreate();
+        String channel = Utils.getNotificationChannel(this);
+        startForeground(1, new NotificationCompat.Builder(this, channel).build());
+        try {
+            registerReceiver(lxMediaActionReceiver, new IntentFilter("com.guichaguri.trackplayer.LX_MEDIA_ACTION"));
+        } catch (Exception ignored) {}
+    }`,
+      },
+      {
+        from: `    @Override
+    public void onDestroy() {
+        super.onDestroy();
+
+        destroy();
+        stopForeground(true);
+    }`,
+        to: `    @Override
+    public void onDestroy() {
+        try {
+            unregisterReceiver(lxMediaActionReceiver);
+        } catch (Exception ignored) {}
+        super.onDestroy();
+
+        destroy();
+        stopForeground(true);
+    }`,
+      },
       {
         from: `import android.os.Handler;
 import android.os.IBinder;`,
@@ -175,18 +246,7 @@ import com.guichaguri.trackplayer.module.MusicEvents;`,
         to: `    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && "com.guichaguri.trackplayer.LX_MEDIA_ACTION".equals(intent.getAction())) {
-            long lxAction = intent.getLongExtra("lx_media_action", 0);
-            if (lxAction == PlaybackStateCompat.ACTION_PLAY) {
-                emit(MusicEvents.BUTTON_PLAY, null);
-            } else if (lxAction == PlaybackStateCompat.ACTION_PAUSE) {
-                emit(MusicEvents.BUTTON_PAUSE, null);
-            } else if (lxAction == PlaybackStateCompat.ACTION_STOP) {
-                emit(MusicEvents.BUTTON_STOP, null);
-            } else if (lxAction == PlaybackStateCompat.ACTION_SKIP_TO_NEXT) {
-                emit(MusicEvents.BUTTON_SKIP_NEXT, null);
-            } else if (lxAction == PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS) {
-                emit(MusicEvents.BUTTON_SKIP_PREVIOUS, null);
-            }
+            handleLxMediaAction(intent);
             return START_NOT_STICKY;
         }
         if(intent != null && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) {`,
@@ -205,11 +265,32 @@ import com.guichaguri.trackplayer.module.MusicEvents;`,
         to: `    private Action createAction(List<Integer> caps, long action, String title, int icon) {
         if(!caps.contains((int)action)) return null;
 
+        Intent actionIntent = new Intent("com.guichaguri.trackplayer.LX_MEDIA_ACTION");
+        actionIntent.setPackage(service.getPackageName());
+        actionIntent.putExtra("lx_media_action", action);
+        int pendingFlags = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
+        return new Action(icon, title, PendingIntent.getBroadcast(service, (int)action, actionIntent, pendingFlags));
+    }`,
+      },
+      {
+        // 已打过 r326（getService 版本）的 node_modules 迁移到 getBroadcast
+        from: `    private Action createAction(List<Integer> caps, long action, String title, int icon) {
+        if(!caps.contains((int)action)) return null;
+
         Intent actionIntent = new Intent(service, MusicService.class);
         actionIntent.setAction("com.guichaguri.trackplayer.LX_MEDIA_ACTION");
         actionIntent.putExtra("lx_media_action", action);
         int pendingFlags = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
         return new Action(icon, title, PendingIntent.getService(service, (int)action, actionIntent, pendingFlags));
+    }`,
+        to: `    private Action createAction(List<Integer> caps, long action, String title, int icon) {
+        if(!caps.contains((int)action)) return null;
+
+        Intent actionIntent = new Intent("com.guichaguri.trackplayer.LX_MEDIA_ACTION");
+        actionIntent.setPackage(service.getPackageName());
+        actionIntent.putExtra("lx_media_action", action);
+        int pendingFlags = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
+        return new Action(icon, title, PendingIntent.getBroadcast(service, (int)action, actionIntent, pendingFlags));
     }`,
       },
     ],
