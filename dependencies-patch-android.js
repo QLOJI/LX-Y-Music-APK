@@ -107,6 +107,113 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink;`,
       },
     ],
   },
+  {
+    // 【r326】安卓后台通知栏/控制中心按钮无反应：
+    // 1) 媒体事件直接走 RCTDeviceEventEmitter 送给 JS（不再依赖 LocalBroadcast 接收者）；
+    // 2) 通知按钮 PendingIntent 改成直接 startService 到 MusicService 的自定义 action，
+    //    绕过 MediaButtonReceiver（后台 startForegroundService 限制 / 接收者解析问题）。
+    filePath: 'node_modules/react-native-track-player/android/src/main/java/com/guichaguri/trackplayer/service/MusicService.java',
+    changes: [
+      {
+        from: `import android.os.Handler;
+import android.os.IBinder;`,
+        to: `import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.support.v4.media.session.PlaybackStateCompat;`,
+      },
+      {
+        from: `import com.facebook.react.bridge.ReactContext;
+import com.facebook.react.jstasks.HeadlessJsTaskConfig;`,
+        to: `import com.facebook.react.bridge.ReactContext;
+import com.facebook.react.bridge.WritableMap;
+import com.facebook.react.jstasks.HeadlessJsTaskConfig;
+import com.facebook.react.modules.core.DeviceEventManagerModule.RCTDeviceEventEmitter;
+import com.guichaguri.trackplayer.module.MusicEvents;`,
+      },
+      {
+        from: `    public void emit(String event, Bundle data) {
+        Intent intent = new Intent(Utils.EVENT_INTENT);
+
+        intent.putExtra("event", event);
+        if(data != null) intent.putExtra("data", data);
+
+        LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
+    }`,
+        to: `    public void emit(String event, Bundle data) {
+        ReactContext reactContext = null;
+        try {
+            reactContext = getReactNativeHost().getReactInstanceManager().getCurrentReactContext();
+        } catch (Exception ignored) {}
+        if (reactContext != null) {
+            final ReactContext ctx = reactContext;
+            final Bundle eventData = data;
+            final String eventName = event;
+            new Handler(Looper.getMainLooper()).post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        WritableMap map = eventData != null ? Arguments.fromBundle(eventData) : null;
+                        ctx.getJSModule(RCTDeviceEventEmitter.class).emit(eventName, map);
+                    } catch (Exception ignored) {}
+                }
+            });
+            return;
+        }
+        Intent intent = new Intent(Utils.EVENT_INTENT);
+
+        intent.putExtra("event", event);
+        if(data != null) intent.putExtra("data", data);
+
+        LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
+    }`,
+      },
+      {
+        from: `    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if(intent != null && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) {`,
+        to: `    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && "com.guichaguri.trackplayer.LX_MEDIA_ACTION".equals(intent.getAction())) {
+            long lxAction = intent.getLongExtra("lx_media_action", 0);
+            if (lxAction == PlaybackStateCompat.ACTION_PLAY) {
+                emit(MusicEvents.BUTTON_PLAY, null);
+            } else if (lxAction == PlaybackStateCompat.ACTION_PAUSE) {
+                emit(MusicEvents.BUTTON_PAUSE, null);
+            } else if (lxAction == PlaybackStateCompat.ACTION_STOP) {
+                emit(MusicEvents.BUTTON_STOP, null);
+            } else if (lxAction == PlaybackStateCompat.ACTION_SKIP_TO_NEXT) {
+                emit(MusicEvents.BUTTON_SKIP_NEXT, null);
+            } else if (lxAction == PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS) {
+                emit(MusicEvents.BUTTON_SKIP_PREVIOUS, null);
+            }
+            return START_NOT_STICKY;
+        }
+        if(intent != null && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) {`,
+      },
+    ],
+  },
+  {
+    filePath: 'node_modules/react-native-track-player/android/src/main/java/com/guichaguri/trackplayer/service/metadata/MetadataManager.java',
+    changes: [
+      {
+        from: `    private Action createAction(List<Integer> caps, long action, String title, int icon) {
+        if(!caps.contains((int)action)) return null;
+
+        return new Action(icon, title, MediaButtonReceiver.buildMediaButtonPendingIntent(service, action));
+    }`,
+        to: `    private Action createAction(List<Integer> caps, long action, String title, int icon) {
+        if(!caps.contains((int)action)) return null;
+
+        Intent actionIntent = new Intent(service, MusicService.class);
+        actionIntent.setAction("com.guichaguri.trackplayer.LX_MEDIA_ACTION");
+        actionIntent.putExtra("lx_media_action", action);
+        int pendingFlags = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
+        return new Action(icon, title, PendingIntent.getService(service, (int)action, actionIntent, pendingFlags));
+    }`,
+      },
+    ],
+  },
 ]
 
 const patchFile = async({ filePath, changes }) => {
