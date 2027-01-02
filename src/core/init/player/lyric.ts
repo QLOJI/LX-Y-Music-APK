@@ -11,6 +11,7 @@ import { AppState, Platform } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 import { getReliableLyricPosition } from '@/core/lyric'
 import { syncLyricLineByTime } from '@/plugins/lyric'
+import { getPlaybackEngineState } from '@/plugins/player/utils'
 
 // 「显示蓝牙歌词」取值：开 = 把当前歌词行推送到系统媒体信息（控制中心/锁屏/车机/音箱
 // 读的都是同一份 MPNowPlayingInfoCenter），关 = 只显示歌名·歌手。
@@ -184,31 +185,49 @@ export default async(setting: LX.AppSetting) => {
     BackgroundTimer.clearInterval(androidBgLyricTimer)
     androidBgLyricTimer = null
   }
+  const runAndroidBgLyricSync = (stopIfNotPlaying: boolean) => {
+    if (androidBgLyricBusy || !playerState.musicInfo.id || AppState.currentState === 'active') return
+    androidBgLyricBusy = true
+    void Promise.all([
+      getReliableLyricPosition().catch(() => null),
+      getPlaybackEngineState().catch(() => 'unknown' as const),
+    ]).then(([position, engineState]) => {
+      if (position != null && AppState.currentState !== 'active') {
+        syncLyricLineByTime(position * 1000)
+      }
+      if (stopIfNotPlaying && AppState.currentState !== 'active' &&
+        engineState !== 'playing' && engineState !== 'buffering' && engineState !== 'loading' &&
+        !playerState.isPlay) {
+        stopAndroidBgLyricTimer()
+      }
+    }).finally(() => {
+      androidBgLyricBusy = false
+    })
+  }
   const startAndroidBgLyricTimer = () => {
     if (Platform.OS !== 'android' || androidBgLyricTimer != null) return
-    if (!playerState.isPlay || AppState.currentState === 'active') return
+    if (!playerState.musicInfo.id || AppState.currentState === 'active') return
     androidBgLyricTimer = BackgroundTimer.setInterval(() => {
-      if (!playerState.isPlay || !playerState.musicInfo.id || AppState.currentState === 'active') return
-      if (androidBgLyricBusy) return
-      androidBgLyricBusy = true
-      void getReliableLyricPosition().then((position) => {
-        if (!playerState.isPlay || AppState.currentState === 'active') return
-        syncLyricLineByTime(position * 1000)
-      }).catch(() => {}).finally(() => {
-        androidBgLyricBusy = false
-      })
+      runAndroidBgLyricSync(true)
     }, 500) as unknown as number
   }
   if (Platform.OS === 'android') {
     global.app_event.on('play', startAndroidBgLyricTimer)
-    global.app_event.on('pause', stopAndroidBgLyricTimer)
+    global.app_event.on('pause', () => {
+      // 暂停事件先按当前进度同步一次当前行（暂停后也显示暂停行歌词）
+      if (Platform.OS === 'android' && playerState.musicInfo.id && AppState.currentState !== 'active') {
+        runAndroidBgLyricSync(false)
+      }
+    })
     global.app_event.on('stop', stopAndroidBgLyricTimer)
+    global.app_event.on('musicToggled', startAndroidBgLyricTimer)
     AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         stopAndroidBgLyricTimer()
         if (playerState.isPlay) void play()
       } else {
         startAndroidBgLyricTimer()
+        runAndroidBgLyricSync(false)
       }
     })
   }
