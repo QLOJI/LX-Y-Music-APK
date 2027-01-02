@@ -36,13 +36,21 @@ import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.WritableNativeArray;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
 public class UtilsModule extends ReactContextBaseJavaModule {
+  public static final String SHORTCUT_COMMAND_EVENT = "shortcut-command";
+  public static final String SHORTCUT_ACTION_EXTRA = "lx_shortcut_action";
+  private static UtilsModule instance;
+  private static final List<String> pendingShortcutCommands = new ArrayList<>();
+
   private final ReactApplicationContext reactContext;
 
   private int listenerCount = 0;
+  private volatile int shortcutListenerCount = 0;
 
   UtilsEvent utilsEvent;
 
@@ -50,12 +58,61 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     super(reactContext);
     this.reactContext = reactContext;
     utilsEvent = new UtilsEvent(reactContext);
+    instance = this;
     registerScreenBroadcastReceiver();
   }
 
   @Override
   public String getName() {
     return "UtilsModule";
+  }
+
+  // App 快捷方式（长按图标 / App Shortcuts）带来的动作：open 只拉起 App，其余转给 JS 走现有遥控漏斗
+  public static void handleShortcutIntent(Intent intent) {
+    if (intent == null || !intent.hasExtra(SHORTCUT_ACTION_EXTRA)) return;
+    String action = intent.getStringExtra(SHORTCUT_ACTION_EXTRA);
+    intent.removeExtra(SHORTCUT_ACTION_EXTRA);
+    if (action == null) return;
+    switch (action) {
+      case "play":
+      case "pause":
+      case "next":
+      case "previous":
+        dispatchShortcutCommand(action);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private static void dispatchShortcutCommand(String command) {
+    UtilsModule target = null;
+    synchronized (pendingShortcutCommands) {
+      UtilsModule m = instance;
+      if (m != null && m.shortcutListenerCount > 0) {
+        target = m;
+      } else {
+        pendingShortcutCommands.add(command);
+        if (pendingShortcutCommands.size() > 20) pendingShortcutCommands.remove(0);
+      }
+    }
+    if (target != null) target.emitShortcutCommand(command);
+  }
+
+  private void emitShortcutCommand(String command) {
+    WritableMap params = Arguments.createMap();
+    params.putString("command", command);
+    utilsEvent.sendEvent(SHORTCUT_COMMAND_EVENT, params);
+  }
+
+  private void flushPendingShortcutCommands() {
+    List<String> pending;
+    synchronized (pendingShortcutCommands) {
+      if (pendingShortcutCommands.isEmpty()) return;
+      pending = new ArrayList<>(pendingShortcutCommands);
+      pendingShortcutCommands.clear();
+    }
+    for (String command : pending) emitShortcutCommand(command);
   }
 
   @ReactMethod
@@ -65,6 +122,10 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     }
 
     listenerCount += 1;
+    if (SHORTCUT_COMMAND_EVENT.equals(eventName)) {
+      shortcutListenerCount += 1;
+      flushPendingShortcutCommands();
+    }
   }
 
   @ReactMethod

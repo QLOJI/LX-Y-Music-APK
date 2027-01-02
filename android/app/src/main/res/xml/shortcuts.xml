@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="lx_open_music"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/lx_shortcut_open_short"
+        android:shortcutLongLabel="@string/lx_shortcut_open_long">
+        <intent
+            android:action="cn.toside.music.mobile.action.APP_SHORTCUT"
+            android:targetPackage="cn.toside.music.mobile"
+            android:targetClass="cn.toside.music.mobile.MainActivity">
+            <extra android:name="lx_shortcut_action" android:value="open" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="lx_play_music"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/lx_shortcut_play_short"
+        android:shortcutLongLabel="@string/lx_shortcut_play_long">
+        <intent
+            android:action="cn.toside.music.mobile.action.APP_SHORTCUT"
+            android:targetPackage="cn.toside.music.mobile"
+            android:targetClass="cn.toside.music.mobile.MainActivity">
+            <extra android:name="lx_shortcut_action" android:value="play" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="lx_pause_music"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/lx_shortcut_pause_short"
+        android:shortcutLongLabel="@string/lx_shortcut_pause_long">
+        <intent
+            android:action="cn.toside.music.mobile.action.APP_SHORTCUT"
+            android:targetPackage="cn.toside.music.mobile"
+            android:targetClass="cn.toside.music.mobile.MainActivity">
+            <extra android:name="lx_shortcut_action" android:value="pause" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="lx_previous_music"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/lx_shortcut_previous_short"
+        android:shortcutLongLabel="@string/lx_shortcut_previous_long">
+        <intent
+            android:action="cn.toside.music.mobile.action.APP_SHORTCUT"
+            android:targetPackage="cn.toside.music.mobile"
+            android:targetClass="cn.toside.music.mobile.MainActivity">
+            <extra android:name="lx_shortcut_action" android:value="previous" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="lx_next_music"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/lx_shortcut_next_short"
+        android:shortcutLongLabel="@string/lx_shortcut_next_long">
+        <intent
+            android:action="cn.toside.music.mobile.action.APP_SHORTCUT"
+            android:targetPackage="cn.toside.music.mobile"
+            android:targetClass="cn.toside.music.mobile.MainActivity">
+            <extra android:name="lx_shortcut_action" android:value="next" />
+        </intent>
+    </shortcut>
+</shortcuts>

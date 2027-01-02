@@ -1,0 +1,12 @@
+<resources>
+    <string name="lx_shortcut_open_short">打开音乐</string>
+    <string name="lx_shortcut_open_long">打开音乐</string>
+    <string name="lx_shortcut_play_short">播放</string>
+    <string name="lx_shortcut_play_long">播放音乐</string>
+    <string name="lx_shortcut_pause_short">暂停</string>
+    <string name="lx_shortcut_pause_long">暂停音乐</string>
+    <string name="lx_shortcut_previous_short">上一首</string>
+    <string name="lx_shortcut_previous_long">上一首音乐</string>
+    <string name="lx_shortcut_next_short">下一首</string>
+    <string name="lx_shortcut_next_long">下一首音乐</string>
+</resources>

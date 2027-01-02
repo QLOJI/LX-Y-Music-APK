@@ -1,3 +1,13 @@
 <resources>
     <string name="app_name">LX-Y Music</string>
+    <string name="lx_shortcut_open_short">Open Music</string>
+    <string name="lx_shortcut_open_long">Open LX-Y Music</string>
+    <string name="lx_shortcut_play_short">Play</string>
+    <string name="lx_shortcut_play_long">Play Music</string>
+    <string name="lx_shortcut_pause_short">Pause</string>
+    <string name="lx_shortcut_pause_long">Pause Music</string>
+    <string name="lx_shortcut_previous_short">Previous</string>
+    <string name="lx_shortcut_previous_long">Previous Music</string>
+    <string name="lx_shortcut_next_short">Next</string>
+    <string name="lx_shortcut_next_long">Next Music</string>
 </resources>
