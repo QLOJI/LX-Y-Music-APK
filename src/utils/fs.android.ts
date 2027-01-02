@@ -60,6 +60,11 @@ export const writeFile = async(path: string, data: string, encoding?: Encoding) 
 
 export const appendFile = async(path: string, data: string, encoding?: Encoding) => FileSystem.appendFile(path, data, encoding)
 
+// 下载进度回调限流间隔（毫秒）：RNFS 默认 progressInterval=0 = 每 8KB 块从原生主线程发一次
+// DownloadProgress 事件，下载期间主线程 + JS 线程被灌满，界面冻结到下载结束才恢复。
+// 与 fs.ios.ts 同一口径（250ms，调用方显式传入时仍可覆盖）。
+const DOWNLOAD_PROGRESS_INTERVAL = 250
+
 export const downloadFile = (url: string, path: string, options: Omit<RNFS.DownloadFileOptions, 'fromUrl' | 'toFile'> = {}) => {
   if (!options.headers) {
     options.headers = {
@@ -69,6 +74,7 @@ export const downloadFile = (url: string, path: string, options: Omit<RNFS.Downl
   return RNFS.downloadFile({
     fromUrl: url, // URL to download file from
     toFile: path, // Local filesystem path to save the file to
+    progressInterval: DOWNLOAD_PROGRESS_INTERVAL,
     ...options,
     // headers: options.headers, // An object of headers to be passed to the server
     // // background?: boolean;     // Continue the download in the background after the app terminates (iOS only)
