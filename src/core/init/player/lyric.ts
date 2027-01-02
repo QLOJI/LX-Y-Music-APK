@@ -11,7 +11,8 @@ import { AppState, Platform } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 import { getReliableLyricPosition } from '@/core/lyric'
 import { syncLyricLineByTime } from '@/plugins/lyric'
-import { getPlaybackEngineState } from '@/plugins/player/utils'
+import { getPlaybackEngineState, getPosition, isEngineOnMusic } from '@/plugins/player/utils'
+import { syncBackgroundProgress } from './playProgress'
 
 // 「显示蓝牙歌词」取值：开 = 把当前歌词行推送到系统媒体信息（控制中心/锁屏/车机/音箱
 // 读的都是同一份 MPNowPlayingInfoCenter），关 = 只显示歌名·歌手。
@@ -185,14 +186,27 @@ export default async(setting: LX.AppSetting) => {
     BackgroundTimer.clearInterval(androidBgLyricTimer)
     androidBgLyricTimer = null
   }
+  // 后台进度 store 不前进（切歌归零后一直是 0，getReliableLyricPosition 会一直返回 0）；
+  // 引擎已装载当前曲时直接以引擎位置为准，否则才回退进度仲裁值。
+  const getAndroidBgPosition = async(): Promise<{ position: number | null, fromEngine: boolean }> => {
+    const engineMusic = playerState.playMusicInfo.musicInfo
+    if (engineMusic != null && isEngineOnMusic(engineMusic)) {
+      const enginePosition = await getPosition().catch(() => NaN)
+      if (Number.isFinite(enginePosition) && enginePosition >= 0) {
+        return { position: enginePosition, fromEngine: true }
+      }
+    }
+    return { position: await getReliableLyricPosition().catch(() => null), fromEngine: false }
+  }
   const runAndroidBgLyricSync = (stopIfNotPlaying: boolean) => {
     if (androidBgLyricBusy || !playerState.musicInfo.id || AppState.currentState === 'active') return
     androidBgLyricBusy = true
     void Promise.all([
-      getReliableLyricPosition().catch(() => null),
+      getAndroidBgPosition(),
       getPlaybackEngineState().catch(() => 'unknown' as const),
-    ]).then(([position, engineState]) => {
+    ]).then(([{ position, fromEngine }, engineState]) => {
       if (position != null && AppState.currentState !== 'active') {
+        if (fromEngine && engineState === 'playing') syncBackgroundProgress(position)
         syncLyricLineByTime(position * 1000)
       }
       if (stopIfNotPlaying && AppState.currentState !== 'active' &&

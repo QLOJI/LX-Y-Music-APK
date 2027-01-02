@@ -69,6 +69,12 @@ const savePlayInfoNow = (liveTimeSeconds?: number) => {
 // 用普通 JS 定时器，避免 BackgroundTimer 每次触发申请后台任务断言
 const delaySavePlayInfo = throttle(savePlayInfoNow, 2000)
 
+// Android 后台歌词循环按引擎位置调用：刷新显示时钟/store 并按节流落盘
+let syncBackgroundProgressImpl: ((positionSeconds: number) => void) | null = null
+export const syncBackgroundProgress = (positionSeconds: number) => {
+  syncBackgroundProgressImpl?.(positionSeconds)
+}
+
 /**
  * 【第 179 轮】位置快照的「过时」门槛。
  *
@@ -817,6 +823,33 @@ export default () => {
     savePlayInfoNow(settled)
   }
 
+  // 【第 328 轮】Android 后台：后台 1s 慢校准与 4Hz 快路径都停表，进度 store 切歌归零后
+  // 不再前进（重进软件恢复位置与后台歌词行都读到 0）。按引擎位置刷新显示时钟/store，
+  // 并按节流落盘（对齐 iOS 原生 1Hz 对表 + 周期落盘）。
+  const BG_PROGRESS_PUBLISH_MS = 1000
+  const BG_PROGRESS_SAVE_MS = 5000
+  let lastBgProgressPublishAtMs = 0
+  let lastBgProgressSaveAtMs = 0
+  const resetBackgroundProgressClock = () => {
+    lastBgProgressPublishAtMs = 0
+    lastBgProgressSaveAtMs = 0
+  }
+  syncBackgroundProgressImpl = (positionSeconds: number) => {
+    if (!Number.isFinite(positionSeconds) || positionSeconds <= 0) return
+    const now = Date.now()
+    if (now - lastBgProgressPublishAtMs >= BG_PROGRESS_PUBLISH_MS) {
+      lastBgProgressPublishAtMs = now
+      const rate = settingState.setting['player.playbackRate']
+      displayRate = rate > 0 ? rate : 1
+      if (Math.abs(getDisplayTime() - positionSeconds) > 1) anchorDisplay(positionSeconds, true)
+      publishDisplay(getDisplayTime())
+    }
+    if (now - lastBgProgressSaveAtMs >= BG_PROGRESS_SAVE_MS && !playerState.playMusicInfo.isTempPlay) {
+      lastBgProgressSaveAtMs = now
+      savePlayInfoNow(positionSeconds)
+    }
+  }
+
   const handleStop = () => {
     clearUpdateTimeout()
     autoPausedForBuffering = false
@@ -890,6 +923,7 @@ export default () => {
   }
 
   const handleSetPlayInfo = () => {
+    resetBackgroundProgressClock()
     // 【第 53 轮第 1 条】切歌 = 上一首的位置意图全部过期，先整批作废再做别的
     // （放在 isRestoringCurrentMusic 早退**之前**：早退只保护「恢复曲的保存进度不被 0 覆盖」，
     // 与位置意图无关；放在后面会让启动恢复那条路漏掉清理）。
