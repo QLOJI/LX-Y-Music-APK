@@ -629,6 +629,8 @@ export default () => {
   console.log('handle registerPlaybackService...')
   TrackPlayer.registerPlaybackService(() => registerPlaybackService)
   global.lx.playerStatus.isRegisteredService = true
+  // Android：同时在主 JS 立即注册遥控/状态监听（Headless 任务只是兜底；保证主 JS 一定挂上监听）
+  if (Platform.OS === 'android') void registerPlaybackService()
 
   // —— iOS：被其它软件出声抢占、自动暂停后的“自动续播”兜底 ——
   // 1) 进入后台瞬间若正在播放，先“预置”待续播标记：native 可能在应用被挂起期间因其它
