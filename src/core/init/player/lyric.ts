@@ -8,6 +8,9 @@ import { setNowPlayingCurrentLine, setNowPlayingLyrics, setNowPlayingLyricMusicI
 import { syncNowPlayingStatusText } from './nowPlayingStatus'
 import settingState from '@/store/setting/state'
 import { AppState, Platform } from 'react-native'
+import BackgroundTimer from 'react-native-background-timer'
+import { getReliableLyricPosition } from '@/core/lyric'
+import { syncLyricLineByTime } from '@/plugins/lyric'
 
 // 「显示蓝牙歌词」取值：开 = 把当前歌词行推送到系统媒体信息（控制中心/锁屏/车机/音箱
 // 读的都是同一份 MPNowPlayingInfoCenter），关 = 只显示歌名·歌手。
@@ -172,6 +175,43 @@ export default async(setting: LX.AppSetting) => {
   global.app_event.on('pause', pause)
   global.app_event.on('stop', stop)
   global.app_event.on('error', pause)
+
+  // Android 后台/下拉通知栏时 RN 普通 JS 定时器暂停，歌词行不再推进；用原生 BackgroundTimer 定时取引擎位置刷新当前行
+  let androidBgLyricTimer: number | null = null
+  let androidBgLyricBusy = false
+  const stopAndroidBgLyricTimer = () => {
+    if (androidBgLyricTimer == null) return
+    BackgroundTimer.clearInterval(androidBgLyricTimer)
+    androidBgLyricTimer = null
+  }
+  const startAndroidBgLyricTimer = () => {
+    if (Platform.OS !== 'android' || androidBgLyricTimer != null) return
+    if (!playerState.isPlay || AppState.currentState === 'active') return
+    androidBgLyricTimer = BackgroundTimer.setInterval(() => {
+      if (!playerState.isPlay || !playerState.musicInfo.id || AppState.currentState === 'active') return
+      if (androidBgLyricBusy) return
+      androidBgLyricBusy = true
+      void getReliableLyricPosition().then((position) => {
+        if (!playerState.isPlay || AppState.currentState === 'active') return
+        syncLyricLineByTime(position * 1000)
+      }).catch(() => {}).finally(() => {
+        androidBgLyricBusy = false
+      })
+    }, 500) as unknown as number
+  }
+  if (Platform.OS === 'android') {
+    global.app_event.on('play', startAndroidBgLyricTimer)
+    global.app_event.on('pause', stopAndroidBgLyricTimer)
+    global.app_event.on('stop', stopAndroidBgLyricTimer)
+    AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        stopAndroidBgLyricTimer()
+        if (playerState.isPlay) void play()
+      } else {
+        startAndroidBgLyricTimer()
+      }
+    })
+  }
   // 【第 172 轮】进度跳转：引擎 seek 之外，同时把「整条时间轴 + 新位置（毫秒）」交回原生，
   // 让原生在同一次调用内重锚 + 仲裁当前行 —— 锁屏/灵动岛与大歌词在同一行，
   // 不再等下一次换行或元数据心跳。
